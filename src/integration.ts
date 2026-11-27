@@ -93,8 +93,18 @@ export function createPairProgrammingIntegration(options: PairIntegrationOptions
             void controller.command('pause').catch(() => {});
     };
     const visibility = () => {if (document.visibilityState === 'hidden') pause();};
+    let shutdown: Promise<{pending: boolean}> | undefined;
+    const stopAccounts = () => shutdown ??= options.accounts.dispose().then(
+        () => ({pending: false}), () => ({pending: true}));
+    const pagehide = (event: PageTransitionEvent) => {
+        pause();
+        if (event.persisted && options.accounts.disconnectAll) {
+            // A cached page may return, but its old credentials must not return with it.
+            void options.accounts.disconnectAll().catch(() => { /* Pending receipts remain in the auth host. */ });
+        } else void stopAccounts();
+    };
     document.addEventListener('visibilitychange', visibility);
-    document.defaultView?.addEventListener('pagehide', pause);
+    document.defaultView?.addEventListener('pagehide', pagehide);
     const unregister = registerPairController(options.vm, controller);
     const requireRoot = async (root: FileSystemDirectoryHandle) => {
         const current = options.getRepository();
@@ -106,7 +116,7 @@ export function createPairProgrammingIntegration(options: PairIntegrationOptions
             await requireRoot(root); await restore();
             const session = controller.session;
             if (!session || roles(session).ended && nextWorkStart(session) >= session.events.findLast(e => e.kind === 'end')!.seq)
-                return undefined;
+                return controller.soloCommit(message);
             return controller.prepareCommit(message, (session, range) => confirmCommit(session, range, message));
         },
         async committed(root: FileSystemDirectoryHandle, oid: string, context: CommitAttribution['collaboration']) {
@@ -114,7 +124,7 @@ export function createPairProgrammingIntegration(options: PairIntegrationOptions
         },
         async runPush<T>(root: FileSystemDirectoryHandle, execute: (getSession: PairIntegrationOptions['getSession']) => Promise<T>) {
             await requireRoot(root); await restore();
-            if (!controller.session) return execute(options.getSession);
+            if (!controller.session) return controller.runSoloPush(execute);
             const oids = await options.outgoing(root);
             return controller.runPush(oids, (session, ranges, summary) =>
                 confirmRepresentative(document, controller, locale, session, ranges, 'push', undefined, summary), execute);
@@ -124,7 +134,8 @@ export function createPairProgrammingIntegration(options: PairIntegrationOptions
         }
     }, dispose() {
         pause(); unregister(); releaseLease?.();
-        document.removeEventListener('visibilitychange', visibility); document.defaultView?.removeEventListener('pagehide', pause);
-        void options.accounts.dispose().catch(() => {});
+        document.removeEventListener('visibilitychange', visibility); document.defaultView?.removeEventListener('pagehide', pagehide);
+        // The auth host retains display-only pending receipts even if page shutdown interrupts a request.
+        return stopAccounts();
     }};
 }

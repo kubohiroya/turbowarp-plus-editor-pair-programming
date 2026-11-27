@@ -16,26 +16,36 @@ test('headless pair UI records swaps, preserves shared attribution, hands push t
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));
     const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
     const page=await browser.newPage({viewport:{width:1040,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
+    await page.route('https://avatars.githubusercontent.com/**', route=>route.fulfill({
+        contentType:'image/svg+xml',headers:{'access-control-allow-origin':'*'},
+        body:'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="12" fill="#7656b5"/></svg>'}));
     await page.goto(`http://127.0.0.1:${server.address().port}`);
     await page.evaluate(async()=>{
         const api=window.api=await import('/dist/index.js'),root=await navigator.storage.getDirectory();
         const store=window.store=api.createIndexedDbStore(indexedDB),id=await store.workspace(root);
         window.time=1000000;window.sent=[];
-        const accounts={modes:['desktop'],list:()=>['alice','bob'].map(login=>({id:login,write:true,state:{status:'connected',account:{login}}})),
-            bind:login=>async(remote,write)=>{window.sent.push({login,remote,write});return {connection:{mode:'desktop',proxyOrigin:'http://127.0.0.1:4000'},account:{login},bearer:'SECRET_ONLY_IN_MEMORY',expiresAt:Date.now()+60000};},
+        const accounts={modes:['desktop'],list:()=>['alice','bob'].map(login=>({id:login,write:true,state:{status:'connected',account:{id:login==='alice'?1:2,login}}})),
+            bind:login=>async(remote,write)=>{window.sent.push({login,remote,write});return {connection:{mode:'desktop',proxyOrigin:'http://127.0.0.1:4000'},account:{id:login==='alice'?1:2,login},bearer:'SECRET_ONLY_IN_MEMORY',expiresAt:Date.now()+60000};},
             refresh:async id=>({id,state:{status:'connected',account:{login:id}}}),dispose:async()=>{}};
         const host=window.host={store,accounts,now:()=>window.time,workspace:async()=>({id,root,point:{branch:'main',head:'a'.repeat(40)},remote:'https://github.com/owner/repo.git'}),
             handoff:async()=>{},showCommit:oid=>{window.opened=oid;},hasCommit:async()=>true};
         window.controller=new api.PairController(host);await api.openPairPanel(document,window.controller,'ja');
     });
-    const panel=page.getByRole('dialog',{name:'ペアプログラミング',exact:true});
+    const panel=page.getByRole('dialog',{name:'アカウント・ペアプロ',exact:true});
+    await panel.getByRole('button',{name:'アカウント',exact:true}).click();
+    assert.equal(await panel.locator('.tw-pair-account img').count(),2);
+
     await panel.getByLabel('本人が確認したコミット用メール').nth(0).fill('alice@example.test');
     await panel.getByLabel('本人が確認したコミット用メール').nth(1).fill('bob@example.test');
+    await panel.getByRole('button',{name:'ペアプロ設定',exact:true}).click();
     await panel.getByRole('button',{name:'ペア作業を開始',exact:true}).click();
     await page.waitForFunction(()=>window.controller.session?.events.length===1);
     await page.evaluate(()=>{window.time+=40000;});
     await panel.getByRole('button',{name:'役割を交代',exact:true}).click();
     await page.waitForFunction(()=>window.controller.session.events.some(e=>e.kind==='swap'));
+    assert.match(await panel.getByLabel('ドライバー',{exact:true}).locator('..').locator('img').getAttribute('src'),/\/u\/2\?s=64$/);
+    assert.equal(await panel.locator('table .tw-pair-avatar').count(),2);
+    assert.equal(await panel.locator('.tw-pair-timeline li').last().locator('.tw-pair-avatar').count(),2);
     await page.evaluate(()=>{window.time+=20000;});
     await panel.getByRole('button',{name:'休憩',exact:true}).click();
     await page.waitForFunction(()=>window.api.roles(window.controller.session).paused);
@@ -45,18 +55,22 @@ test('headless pair UI records swaps, preserves shared attribution, hands push t
     await panel.getByLabel('振り返りメモ').fill('衝突判定の方法を相談 <img src=x onerror=alert(1)>');
     await panel.getByRole('button',{name:'メモを追加',exact:true}).click();
     await page.waitForFunction(()=>window.controller.session.events.some(e=>e.kind==='note'));
-    assert.equal(await panel.locator('img').count(),0);
+    assert.equal(await panel.locator('img[src="x"]').count(),0);
     await panel.getByRole('button',{name:'閉じる',exact:true}).click();
     await page.evaluate(()=>{window.preparing=window.controller.prepareCommit('衝突判定を追加',(s,r)=>window.api.confirmRepresentative(document,window.controller,'ja',s,[r],'commit','衝突判定を追加'));});
     const confirmation=page.getByRole('dialog',{name:'共同コミットを確認',exact:true});
-    await confirmation.waitFor();assert.equal(await confirmation.getByLabel('代表者',{exact:true}).inputValue(),'github:alice');
+    await confirmation.waitFor();assert.equal(await confirmation.getByLabel('代表者',{exact:true}).inputValue(),'github-user:1');
+    assert.match(await confirmation.getByLabel('代表者',{exact:true}).locator('..').locator('img').getAttribute('src'),/\/u\/1\?s=64$/);
+    assert.equal(await confirmation.locator('li .tw-pair-avatar').count(),2);
     await confirmation.getByRole('button',{name:'確定',exact:true}).click();
     const prepared=await page.evaluate(async()=>{window.prepared=await window.preparing;await window.controller.recordCommit('b'.repeat(40),window.prepared.collaboration);return window.prepared;});
     assert.equal(prepared.author.name,'alice');assert.match(prepared.message,/Drivers: alice.*bob/);assert.match(prepared.message,/Navigators: alice.*bob/);
     assert.match(prepared.message,/Co-authored-by: bob <bob@example.test>/);
     await page.evaluate(()=>{window.push=window.controller.runPush(['b'.repeat(40)],(s,r)=>window.api.confirmRepresentative(document,window.controller,'ja',s,r,'push'),async get=>{await get('https://github.com/owner/repo.git',true);});});
     const pushing=page.getByRole('dialog',{name:'プッシュする代表者を確認',exact:true});await pushing.waitFor();
-    await pushing.getByLabel('代表者',{exact:true}).selectOption('github:bob');await pushing.getByRole('button',{name:'確定',exact:true}).click();
+    await pushing.getByLabel('代表者',{exact:true}).selectOption('github-user:2');
+    assert.match(await pushing.getByLabel('代表者',{exact:true}).locator('..').locator('img').getAttribute('src'),/\/u\/2\?s=64$/);
+    await pushing.getByRole('button',{name:'確定',exact:true}).click();
     await page.evaluate(()=>window.push);
     const result=await page.evaluate(async()=>{
         const s=await window.store.load(window.controller.session.id),totals=window.api.roleTotals(s);

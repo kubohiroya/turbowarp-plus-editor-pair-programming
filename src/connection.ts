@@ -1,40 +1,73 @@
 // SPDX-License-Identifier: MPL-2.0
 import type {AccountConnections, PairController, ProxySession} from './controller.js';
-import {roles} from './model.js';
+import {sameGitHubUser, isGitHubUserId} from './model.js';
+type Mode = 'desktop' | 'cloudflare';
+type Auth = {method: 'github-app'} | {method: 'fine-grained-pat'; remember: boolean} | {method: 'git-credential-helper'; login: string};
 interface BaseSettings {
-    getView(): {mode: 'desktop' | 'cloudflare' | null; state: {status: string; account?: {login: string}};
-        write?: boolean; proxyOrigin?: string};
+    getView(): {mode: Mode | null; state: {status: string; account?: {login: string; id?: number}};
+        write?: boolean; review?: boolean; proxyOrigin?: string};
     getSession(target?: string, write?: boolean, review?: boolean): Promise<ProxySession | null>;
     disconnect(): Promise<void>;
 }
-/** Keep the existing Git UI usable while its actual push executor is chosen in pair confirmation. */
+/** One account pool owns both the Git settings and the avatar menu. No hidden single-account executor. */
 export function createPairConnectionSettings<T extends BaseSettings>(base: T, getController: () => PairController | null | undefined,
-    accounts: AccountConnections): T {
-    const selected = () => {
-        const session = getController()?.session;
-        if (!session) return undefined;
-        const representative = roles(session).representative;
-        const login = session.participants.find(p => p.id === representative)?.login.toLowerCase();
-        const views = accounts.list();
-        return login ? views.find(a => a.state.account?.login.toLowerCase() === login) : views.find(a => a.state.status === 'connected');
+    accounts: AccountConnections, openAccounts?: (locale: string) => void): T & {openAccountSettings?: (locale: string) => void} {
+    let mode: Mode | null = accounts.modes[0] ?? null;
+    let pending: string | undefined, fallback: string | undefined;
+    const selected = () => getController() ? getController()!.selectedAccount() : accounts.list().find(a => a.id === fallback && a.state.status === 'connected');
+    const accept = async (view: Awaited<ReturnType<AccountConnections['begin']>>) => {
+        pending = view.id;
+        if (view.state.status === 'connected') {
+            const controller = getController();
+            if (controller) await controller.selectAccount(view.id);
+            fallback = view.id; pending = undefined;
+        }
     };
     return {...base,
+        modes: accounts.modes,
+        canRestoreDesktop: accounts.canRestoreDesktop ?? false,
+        async restoreDesktop(target: string, write = false, review = false) {
+            if (!accounts.restoreDesktop) throw new Error('GIT_UNAVAILABLE');
+            await accept(await accounts.restoreDesktop(target, write, review));
+        },
+        get openAccountSettings() {return getController() ? openAccounts : undefined;},
+        getDesktopAuthMethods: accounts.getDesktopAuthMethods ?? (async () => ['github-app']),
+        async select(value: Mode) {
+            if (!accounts.modes.includes(value)) throw new Error('GIT_UNAVAILABLE');
+            mode = value;
+        },
+        async connect(target: string, write = false, review = false, auth?: Auth) {
+            if (!mode) throw new Error('GIT_UNAVAILABLE');
+            const view = await accounts.begin(target, mode, write, review, auth);
+            await accept(view);
+        },
+        async refresh() {
+            const view = pending && accounts.list().find(a => a.id === pending && !a.signOut);
+            if (!view) return;
+            const updated = await accounts.refresh(view.id);
+            await accept(updated);
+        },
         getView() {
-            const view = selected();
-            return view ? {...base.getView(), ...view, mode: view.mode ?? base.getView().mode,
-                write: accounts.list().some(a => a.state.status === 'connected' && a.write === true)} : base.getView();
+            const view = pending ? accounts.list().find(a => a.id === pending && a.state.status !== 'connected' && !a.signOut) : undefined;
+            const active = view ?? selected();
+            if (active) return {...active, mode: active.mode ?? mode};
+            // Read-only discovery can use a connected participant; writes require an explicit representative.
+            const read = getController()?.activePair && accounts.list().find(a => a.state.status === 'connected');
+            return read ? {...read, write: accounts.list().some(a => a.state.status === 'connected' && a.write), review: false, mode: read.mode ?? mode} : {mode, state: {status: 'disconnected'}};
         },
         async getSession(target?: string, write = false, review = false) {
-            const session = getController()?.session;
-            if (!session) return base.getSession(target, write, review);
-            const view = selected();
-            if (!target || !view || write && !roles(session).representative) return null;
+            const controller = getController();
+            let view = selected();
+            if (!view && controller?.activePair && !write && !review)
+                view = accounts.list().find(a => a.state.status === 'connected' && isGitHubUserId(a.state.account?.id));
+            if (!target || !view) return null;
             const result = await accounts.bind(view.id)(target, write, review);
-            return result?.account.login.toLowerCase() === view.state.account?.login.toLowerCase() ? result : null;
+            return isGitHubUserId(view.state.account?.id) && sameGitHubUser({githubUserId: view.state.account.id}, result?.account) ? result : null;
         },
         async disconnect() {
-            const view = selected();
-            if (view) await accounts.disconnect(view.id); else await base.disconnect();
+            const controller = getController(), view = (pending ? accounts.list().find(a => a.id === pending) : undefined) ?? selected();
+            if (view && controller) await controller.signOut(view.id);
+            else if (view) await accounts.disconnect(view.id);
         }
-    } as T;
+    } as T & {openAccountSettings?: (locale: string) => void};
 }

@@ -1,26 +1,35 @@
 // SPDX-License-Identifier: MPL-2.0
 import {appendEvent, composeCommit, createSession, nextWorkStart, PairError, roles, suggestRepresentative,
-    summarizePushWork, type PushWork,
+    summarizePushWork, sameGitHubUser, isGitHubUserId, type PushWork,
     type EventInput, type GitPoint, type HandoffMethod, type PairSession, type Participant, type PreferredRole,
     type WorkRange} from './model.js';
 import type {SessionStore} from './store.js';
 
 export interface Workspace {id: string; root: FileSystemDirectoryHandle; point: GitPoint; remote: string | null}
 export interface ProxySession {connection: {mode: 'desktop' | 'cloudflare'; proxyOrigin: string};
-    account: {login: string}; bearer: string; expiresAt: number}
+    account: {login: string; id?: number}; bearer: string; expiresAt: number}
 export type GetSession = (remote: string, write: boolean, review?: boolean) => Promise<ProxySession | null>;
 export interface AccountView {
-    id: string; state: {status: string; account?: {login: string}};
-    mode?: 'desktop' | 'cloudflare' | null; proxyOrigin?: string; write?: boolean;
+    id: string; state: {status: string; account?: {login: string; id?: number}};
+    mode?: 'desktop' | 'cloudflare' | null; proxyOrigin?: string; write?: boolean; review?: boolean;
     authorization?: {url: string; userCode?: string};
+    signOut?: {local: 'stopped'; session: 'pending' | 'revoked';
+        github: 'unconfirmed' | 'pending' | 'token-revoked' | 'authorization-revoked';
+        account?: {login: string; id?: number}; retryable?: boolean; recorded?: boolean; at?: number};
 }
 export interface AccountConnections {
     modes: readonly ('desktop' | 'cloudflare')[];
-    begin(remote: string, mode?: 'desktop' | 'cloudflare', write?: boolean): Promise<AccountView>;
+    begin(remote: string, mode?: 'desktop' | 'cloudflare', write?: boolean, review?: boolean,
+        auth?: {method: 'github-app'} | {method: 'fine-grained-pat'; remember: boolean} | {method: 'git-credential-helper'; login: string}): Promise<AccountView>;
+    canRestoreDesktop?: boolean;
+    restoreDesktop?(remote: string, write?: boolean, review?: boolean): Promise<AccountView>;
+    getDesktopAuthMethods?(remote?: string): Promise<readonly ('github-app' | 'fine-grained-pat' | 'git-credential-helper')[]>;
     refresh(id: string): Promise<AccountView>;
     list(): AccountView[];
     bind(id: string): GetSession;
     disconnect(id: string): Promise<void>;
+    disconnectAll?(): Promise<void>;
+    subscribe?(listener: () => void): () => void;
     dispose(): Promise<void>;
 }
 export interface CommitAttribution {
@@ -44,15 +53,87 @@ export class PairController {
     busy = false;
     private listeners = new Set<() => void>();
     private confirmedAccounts = new Map<string, string>();
+    private stoppedAccounts = new Set<string>();
+    private stoppedParticipants = new Set<string>();
+    readonly signingOut = new Set<string>();
+    signOutHistoryPending = false;
+    pushInterrupted = false;
+    private pushing = false;
+    private soloAccount: number | null = null;
+    private soloWasSelected = false;
+    private accountIdentities = new Map<number, {name: string; email: string}>();
     constructor(readonly host: PairHost) {}
     get editable() {return this.host.canEdit?.() !== false;}
     subscribe(listener: () => void) {this.listeners.add(listener); return () => {this.listeners.delete(listener);};}
     private changed() {for (const listener of this.listeners) listener();}
     now() {return Math.max(this.host.now?.() ?? Date.now(), this.session?.events.at(-1)?.at ?? 0);}
+    get activePair() {return !!this.session && !roles(this.session).ended;}
+    selectedAccount() {
+        const person = this.activePair ? this.session!.participants.find(p => p.id === roles(this.session!).representative) : undefined;
+        const id = this.activePair ? person?.githubUserId : this.soloAccount;
+        return this.host.accounts.list().find(a => a.state.status === 'connected' && isGitHubUserId(id) && a.state.account?.id === id);
+    }
+    canSelectAccount(account: AccountView) {
+        return account.state.status === 'connected' && isGitHubUserId(account.state.account?.id) &&
+            (!this.activePair || this.session!.participants.some(p => sameGitHubUser(p, account.state.account)));
+    }
+    async selectAccount(id: string) {
+        const account = this.host.accounts.list().find(a => a.id === id);
+        if (!account || !this.canSelectAccount(account)) throw new PairError('identity');
+        if (this.activePair) {
+            const person = this.session!.participants.find(p => sameGitHubUser(p, account.state.account))!;
+            this.bindParticipant(person, id); await this.selectRepresentative(person.id);
+        } else {
+            await this.exclusive(async () => {this.soloAccount = account.state.account!.id!; this.soloWasSelected = true; this.changed();});
+        }
+    }
+    accountIdentity(account: AccountView) {
+        const id = account.state.account?.id;
+        return isGitHubUserId(id) ? this.accountIdentities.get(id) : undefined;
+    }
+    setAccountIdentity(account: AccountView, name: string, email: string) {
+        if (!isGitHubUserId(account.state.account?.id)) throw new PairError('identity');
+        this.accountIdentities.set(account.state.account.id, {name, email});
+    }
+    soloCommit(message: string) {
+        const account = this.selectedAccount();
+        if (!account) {
+            if (this.soloWasSelected) throw new PairError('identity');
+            return undefined;
+        }
+        const identity = this.accountIdentity(account);
+        if (!identity?.name.trim() || !/^[^\s<>@]+@[^\s<>@]+$/u.test(identity.email) || /[\r\n<>]/u.test(identity.name))
+            throw new PairError('identity');
+        return {message, author: {...identity}, explicitAuthor: true as const};
+    }
+    async runSoloPush<T>(execute: (getSession: GetSession) => Promise<T>) {
+        return this.exclusive(async () => {
+            const workspace = await this.current(), account = this.selectedAccount();
+            if (!account || !isGitHubUserId(account.state.account?.id)) throw new PairError('representative');
+            const actorId = account.state.account.id, bound = this.host.accounts.bind(account.id);
+            this.pushing = true;
+            try {
+                return await execute(async (remote, write, review) => {
+                    if (remote !== workspace.remote || this.stoppedAccounts.has(account.id)) throw new PairError('representative');
+                    const check = async () => {
+                        const current = await this.current();
+                        if (current.point.branch !== workspace.point.branch || current.point.head !== workspace.point.head || current.remote !== workspace.remote)
+                            throw new PairError('changed');
+                    };
+                    await check(); const session = await bound(remote, write, review); await check();
+                    if (this.stoppedAccounts.has(account.id) || session?.account.id !== actorId) throw new PairError('identity');
+                    return session;
+                });
+            } finally {this.pushing = false;}
+        });
+    }
     async exclusive<T>(action: () => Promise<T>): Promise<T> {
         if (this.busy || !this.editable) throw new PairError('busy');
         this.busy = true; this.changed();
-        try {return await action();} finally {this.busy = false; this.changed();}
+        try {return await action();} finally {
+            try {await this.clearSignedOutRepresentative();} catch {this.signOutHistoryPending = true;}
+            this.busy = false; this.changed();
+        }
     }
     private async current() {
         const workspace = await this.host.workspace();
@@ -69,20 +150,80 @@ export class PairController {
             }
             throw error;
         }
-        this.session = next; this.changed();
+        this.session = next;
+        if (event.kind === 'representative') {
+            const person = next.participants.find(p => p.id === event.participant);
+            if (isGitHubUserId(person?.githubUserId)) {
+                this.soloAccount = person.githubUserId; this.soloWasSelected = true;
+                this.accountIdentities.set(person.githubUserId, {name: person.name, email: person.email});
+            }
+        }
+        this.changed();
     }
     async open(refresh = false) {
         const workspace = await this.host.workspace();
         if (!workspace) throw new PairError('unavailable');
         if (!refresh && this.session?.workspaceId === workspace.id) return;
         this.session = (await this.host.store.list(workspace.id))[0] ?? null;
+        for (const account of this.host.accounts.list()) if (account.signOut?.account) {
+            const userId = account.signOut.account.id;
+            if (isGitHubUserId(userId) && !this.host.accounts.list().some(a => a.state.status === 'connected' && a.state.account?.id === userId)) {
+                this.stoppedAccounts.add(account.id);
+                this.session?.participants.filter(p => p.githubUserId === userId).forEach(p => this.stoppedParticipants.add(p.id));
+            }
+        }
+        if (!this.busy) {try {await this.clearSignedOutRepresentative();} catch {this.signOutHistoryPending = true;}}
         this.changed();
     }
     bindParticipant(person: Participant, accountId: string) {
         const view = this.host.accounts.list().find(a => a.id === accountId);
-        if (view?.state.status !== 'connected' || view.state.account?.login.toLowerCase() !== person.login.toLowerCase())
-            throw new PairError('invalid');
+        if (view?.state.status !== 'connected' || !sameGitHubUser(person, view.state.account)) throw new PairError('identity');
         this.confirmedAccounts.set(person.id, accountId);
+        this.stoppedParticipants.delete(person.id); this.stoppedAccounts.delete(accountId);
+    }
+    async linkParticipant(participantId: string, accountId: string) {
+        return this.exclusive(async () => {
+            await this.current();
+            const person = this.session?.participants.find(p => p.id === participantId);
+            const account = this.host.accounts.list().find(a => a.id === accountId);
+            if (!person || account?.state.status !== 'connected' || !isGitHubUserId(account.state.account?.id) ||
+                person.githubUserId !== undefined && !sameGitHubUser(person, account.state.account)) throw new PairError('identity');
+            if (person.githubUserId === undefined) await this.append({kind: 'link-account', participant: participantId, githubUserId: account.state.account.id});
+            this.bindParticipant(this.session!.participants.find(p => p.id === participantId)!, accountId);
+        });
+    }
+    participantStopped(id: string) {return this.stoppedParticipants.has(id);}
+    retrySignOutHistory() {return this.exclusive(() => this.clearSignedOutRepresentative());}
+    private async clearSignedOutRepresentative() {
+        if (!this.session || !this.editable) return;
+        const representative = roles(this.session).representative;
+        if (representative && this.participantStopped(representative)) {
+            await this.current(); await this.append({kind: 'clear-representative'});
+        }
+        this.signOutHistoryPending = false;
+    }
+    /** Credential disposal is deliberately independent of the Git operation lock. */
+    async signOut(id?: string) {
+        const targets = this.host.accounts.list().filter(a => (id === undefined || a.id === id) &&
+            (!a.signOut || a.signOut.retryable));
+        for (const account of targets) {
+            this.stoppedAccounts.add(account.id); this.signingOut.add(account.id);
+            const actor = account.state.account ?? account.signOut?.account;
+            if (actor?.id === this.soloAccount) this.soloAccount = null;
+            this.session?.participants.filter(p => sameGitHubUser(p, actor))
+                .forEach(p => this.stoppedParticipants.add(p.id));
+        }
+        if (targets.length && this.pushing) this.pushInterrupted = true;
+        const stopping = targets.map(account => {
+            try {return this.host.accounts.disconnect(account.id);} catch (error) {return Promise.reject(error);}
+        });
+        this.changed();
+        const saving = !this.busy ? this.exclusive(() => this.clearSignedOutRepresentative()) : Promise.resolve();
+        try {
+            const results = await Promise.allSettled([...stopping, saving]);
+            const failed = results.find(result => result.status === 'rejected');
+            if (failed?.status === 'rejected') throw failed.reason;
+        } finally {targets.forEach(account => this.signingOut.delete(account.id)); this.changed();}
     }
     async start(people: Participant[], driver: string, navigator: string, preferredRole: PreferredRole) {
         return this.exclusive(async () => {
@@ -92,7 +233,10 @@ export class PairController {
             const session = createSession({id: crypto.randomUUID(), workspaceId: workspace.id, participants: people,
                 driver, navigator, preferredRole, point: workspace.point,
                 at: Math.max(this.now(), (this.session?.events[0].at ?? -1) + 1)});
-            await this.host.store.save(session, null); this.session = session; this.changed();
+            await this.host.store.save(session, null); this.session = session;
+            const selected = people.find(p => p.githubUserId === this.soloAccount);
+            if (selected) await this.append({kind: 'representative', participant: selected.id});
+            this.changed();
         });
     }
     async command(kind: 'pause' | 'resume' | 'end', text?: never): Promise<void>;
@@ -119,7 +263,11 @@ export class PairController {
         });
     }
     async selectRepresentative(id: string) {
-        return this.exclusive(async () => {await this.current(); await this.append({kind: 'representative', participant: id});});
+        return this.exclusive(async () => {
+            if (this.participantStopped(id)) throw new PairError('representative');
+            if (!isGitHubUserId(this.session?.participants.find(p => p.id === id)?.githubUserId)) throw new PairError('identity');
+            await this.current(); await this.append({kind: 'representative', participant: id});
+        });
     }
     async recover() {
         return this.exclusive(async () => {
@@ -144,6 +292,8 @@ export class PairController {
             const choice = await confirm(this.session, range);
             if (!choice) return null;
             const id = typeof choice === 'string' ? choice : choice.representative;
+            if (this.participantStopped(id)) throw new PairError('representative');
+            if (!isGitHubUserId(this.session.participants.find(p => p.id === id)?.githubUserId)) throw new PairError('identity');
             if (typeof choice !== 'string') {
                 if (choice.range.sessionId !== this.session.id || choice.range.to !== to) throw new PairError('invalid');
                 range = {...choice.range};
@@ -169,6 +319,8 @@ export class PairController {
     async runPush<T>(oids: readonly string[], confirm: (session: PairSession, ranges: WorkRange[], summary: PushWork) => Promise<string | null>,
         execute: (getSession: GetSession) => Promise<T>): Promise<T | undefined> {
         return this.exclusive(async () => {
+            this.pushing = true;
+            try {
             const workspace = await this.current();
             const session = this.session;
             if (!session) throw new PairError('invalid');
@@ -177,10 +329,12 @@ export class PairController {
             const id = await confirm(session, ranges, summary);
             if (!id) throw new PairError('cancelled');
             const person = session.participants.find(p => p.id === id) ?? summary.totals.find(t => t.participant.id === id)?.participant;
-            const accountId = this.confirmedAccounts.get(id) ?? this.host.accounts.list().find(a =>
-                a.state.status === 'connected' && a.state.account?.login.toLowerCase() === person?.login.toLowerCase())?.id;
-            if (!person || !accountId) throw new PairError('representative');
+            const available = this.host.accounts.list().filter(a => a.state.status === 'connected' &&
+                !this.stoppedAccounts.has(a.id) && sameGitHubUser(person, a.state.account));
+            const accountId = available.find(a => a.id === this.confirmedAccounts.get(id))?.id ?? available[0]?.id;
+            if (!person || !accountId || this.participantStopped(id)) throw new PairError('representative');
             const checkSelection = async () => {
+                if (this.stoppedAccounts.has(accountId)) throw new PairError('representative');
                 const current = await this.current();
                 if (current.point.branch !== workspace.point.branch || current.point.head !== workspace.point.head ||
                     current.remote !== workspace.remote) throw new PairError('changed');
@@ -188,13 +342,14 @@ export class PairController {
             await checkSelection();
             await this.append({kind: 'representative', participant: id, identity: person});
             const getSession = this.host.accounts.bind(accountId);
-            return execute(async (remote, write, review) => {
+            return await execute(async (remote, write, review) => {
                 await checkSelection();
                 const value = await getSession(remote, write, review);
                 await checkSelection();
-                if (!value || value.account.login.toLowerCase() !== person.login.toLowerCase()) throw new PairError('representative');
+                if (!value || !sameGitHubUser(person, value.account)) throw new PairError('identity');
                 return value;
             });
+            } finally {this.pushing = false;}
         });
     }
     suggestion(ranges?: WorkRange[]) {

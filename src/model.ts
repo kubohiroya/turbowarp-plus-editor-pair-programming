@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
-export interface Participant {id: string; login: string; name: string; email: string}
+export interface Participant {id: string; login: string; name: string; email: string; githubUserId?: number}
+export const isGitHubUserId = (value: unknown): value is number =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+export const sameGitHubUser = (person: {githubUserId?: number} | undefined, account: {id?: number} | undefined) =>
+    isGitHubUserId(person?.githubUserId) && person.githubUserId === account?.id;
 export type PreferredRole = 'driver' | 'navigator';
 export type HandoffMethod = 'continue' | 'commit' | 'branch';
 export interface GitPoint {branch: string | null; head: string | null}
@@ -11,6 +15,8 @@ export type PairEvent = {seq: number; at: number} & (
     | {kind: 'suspend'; point: GitPoint; lastActiveAt: number}
     | {kind: 'note'; text: string}
     | {kind: 'representative'; participant: string; identity?: Participant}
+    | {kind: 'clear-representative'}
+    | {kind: 'link-account'; participant: string; githubUserId: number}
     | {kind: 'preference'; role: PreferredRole}
     | {kind: 'commit'; oid: string; range: WorkRange; representative: string}
 );
@@ -21,7 +27,7 @@ export interface PairSession {
 }
 export interface Roles {driver: string; navigator: string; paused: boolean; ended: boolean; representative: string | null}
 export class PairError extends Error {
-    constructor(readonly code: 'invalid' | 'conflict' | 'busy' | 'ended' | 'representative' | 'changed' | 'unavailable' | 'cancelled') {
+    constructor(readonly code: 'invalid' | 'identity' | 'conflict' | 'busy' | 'ended' | 'representative' | 'changed' | 'unavailable' | 'cancelled') {
         super(code); this.name = 'PairError';
     }
 }
@@ -35,8 +41,10 @@ const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 export function participant(value: Participant): Participant {
     if (!identifier(value.id) || !text(value.login, 100) || !/^[A-Za-z0-9_-]+$/u.test(value.login) ||
         !text(value.name) || /[<>]/u.test(value.name) || !text(value.email) ||
-        !/^[^\s<>@]+@[^\s<>@]+$/u.test(value.email)) throw new PairError('invalid');
-    return {id: value.id, login: value.login, name: value.name, email: value.email};
+        !/^[^\s<>@]+@[^\s<>@]+$/u.test(value.email) ||
+        value.githubUserId !== undefined && !isGitHubUserId(value.githubUserId)) throw new PairError('invalid');
+    return {id: value.id, login: value.login, name: value.name, email: value.email,
+        ...(value.githubUserId !== undefined && {githubUserId: value.githubUserId})};
 }
 function point(value: GitPoint): GitPoint {
     if (!value || !(value.branch === null || text(value.branch)) || !(value.head === null || isOid(value.head)))
@@ -53,6 +61,7 @@ export function roles(session: PairSession): Roles {
         if (event.kind === 'resume') state.paused = false;
         if (event.kind === 'end') state.ended = true;
         if (event.kind === 'representative') state.representative = event.participant;
+        if (event.kind === 'clear-representative') state.representative = null;
     }
     return state;
 }
@@ -63,6 +72,7 @@ export function createSession(input: {id: string; workspaceId: string; participa
     const people = input.participants.map(participant);
     if (people.length < 2 || people.length > 16 || new Set(people.map(p => p.id)).size !== people.length ||
         new Set(people.map(p => p.login.toLowerCase())).size !== people.length ||
+        new Set(people.flatMap(p => p.githubUserId === undefined ? [] : [p.githubUserId])).size !== people.filter(p => p.githubUserId !== undefined).length ||
         input.driver === input.navigator || !people.some(p => p.id === input.driver) || !people.some(p => p.id === input.navigator))
         throw new PairError('invalid');
     return {schema: 1, id: input.id, workspaceId: input.workspaceId, revision: 0, preferredRole: input.preferredRole,
@@ -74,10 +84,18 @@ export function createSession(input: {id: string; workspaceId: string; participa
 export function appendEvent(session: PairSession, input: EventInput, at: number): PairSession {
     const state = roles(session);
     if (!safeInteger(at) || at < session.events.at(-1)!.at || session.events.length >= 100_000) throw new PairError('invalid');
-    if (state.ended && !['commit', 'representative', 'preference'].includes(input.kind)) throw new PairError('ended');
+    if (state.ended && !['commit', 'representative', 'clear-representative', 'link-account', 'preference'].includes(input.kind)) throw new PairError('ended');
     const has = (id: string) => session.participants.some(p => p.id === id);
     let clean: EventInput;
     switch (input.kind) {
+    case 'link-account': {
+        const person = session.participants.find(p => p.id === input.participant);
+        if (!person || !isGitHubUserId(input.githubUserId) ||
+            person.githubUserId !== undefined && person.githubUserId !== input.githubUserId ||
+            session.participants.some(p => p.id !== person.id && p.githubUserId === input.githubUserId)) throw new PairError('invalid');
+        clean = {kind: input.kind, participant: input.participant, githubUserId: input.githubUserId}; break;
+    }
+    case 'clear-representative': clean = {kind: input.kind}; break;
     case 'suspend':
         if (state.paused || !safeInteger(input.lastActiveAt) || input.lastActiveAt < session.events.at(-1)!.at || input.lastActiveAt > at)
             throw new PairError('invalid');
@@ -114,7 +132,8 @@ export function appendEvent(session: PairSession, input: EventInput, at: number)
     }
     return {...clone(session), revision: session.revision + 1,
         participants: clean.kind === 'representative' && clean.identity && !has(clean.participant) ?
-            [...clone(session.participants), clean.identity] : clone(session.participants),
+            [...clone(session.participants), clean.identity] : clean.kind === 'link-account' ?
+                session.participants.map(p => p.id === clean.participant ? {...clone(p), githubUserId: clean.githubUserId} : clone(p)) : clone(session.participants),
         preferredRole: clean.kind === 'preference' ? clean.role : session.preferredRole,
         events: [...clone(session.events), {...clean, seq: session.events.length, at}]};
 }
@@ -165,10 +184,13 @@ export function summarizePushWork(sessions: readonly PairSession[], oids: readon
         if (!ranges.length) continue;
         related.push({sessionId: session.id, ranges});
         for (const item of roleTotals(session, ranges)) {
-            const old = totals.get(item.participant.id);
+            const key = isGitHubUserId(item.participant.githubUserId) ? 'github-user:' + item.participant.githubUserId :
+                'legacy:' + session.id + ':' + item.participant.id;
+            const old = totals.get(key);
             if (old) {old.driverMs += item.driverMs; old.navigatorMs += item.navigatorMs;
                 old.driver ||= item.driver; old.navigator ||= item.navigator;}
-            else totals.set(item.participant.id, clone(item));
+            else totals.set(key, {...clone(item), participant: {...clone(item.participant),
+                ...(!isGitHubUserId(item.participant.githubUserId) && {id: key})}});
         }
     }
     return {totals: [...totals.values()], sessions: related};

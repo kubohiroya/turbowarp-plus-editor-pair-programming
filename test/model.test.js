@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {appendEvent, composeCommit, createSession, parseSession, roleTotals, roles, suggestRepresentative, summarizePushWork} from '../dist/index.js';
-const people = [{id:'a',login:'alice',name:'Alice',email:'alice@example.test'},
-    {id:'b',login:'bob',name:'Bob',email:'bob@example.test'}];
+const people = [{id:'a',githubUserId:1,login:'alice',name:'Alice',email:'alice@example.test'},
+    {id:'b',githubUserId:2,login:'bob',name:'Bob',email:'bob@example.test'}];
 const point = {branch:'main',head:'a'.repeat(40)};
 const start = () => createSession({id:'session-1',workspaceId:'workspace-1',participants:people,
     driver:'a',navigator:'b',preferredRole:'driver',point,at:1000});
@@ -89,4 +89,32 @@ test('outgoing commits across sessions aggregate only explicitly linked work and
     assert.equal(summary.sessions.length,2);assert.equal(summary.totals.find(t=>t.participant.id==='a').driverMs,10000);
     assert.equal(summary.totals.find(t=>t.participant.id==='b').driverMs,20000);
     assert.deepEqual(summarizePushWork([a,b],['e'.repeat(40)]).totals,[]);
+});
+
+test('verified identities aggregate across local aliases while unverified legacy users remain distinct',()=>{
+    const record=(id,participants,driver,navigator)=>{
+        let s=createSession({id,workspaceId:'workspace-1',participants,driver,navigator,preferredRole:'driver',point,at:1000});
+        s=appendEvent(s,checkpoint,11000);
+        return appendEvent(s,{kind:'commit',oid:'e'.repeat(40),range:{sessionId:id,from:0,to:1},representative:driver},11000);
+    };
+    const a=record('first',people,'a','b');
+    const aliases=people.map(p=>({...p,id:'other-'+p.id,login:'renamed-'+p.login}));
+    const b=record('second',aliases,'other-a','other-b');
+    const verified=summarizePushWork([a,b],['e'.repeat(40)]);
+    assert.equal(verified.totals.length,2);assert.equal(verified.totals.find(t=>t.participant.githubUserId===1).driverMs,20000);
+    const legacy=people.map(({githubUserId,...p})=>p);
+    const unverified=summarizePushWork([record('old-1',legacy,'a','b'),record('old-2',legacy,'a','b')],['e'.repeat(40)]);
+    assert.equal(unverified.totals.length,4);assert.equal(new Set(unverified.totals.map(t=>t.participant.id)).size,4);
+});
+
+test('legacy identity links preserve participant IDs and reject duplicate or invalid GitHub IDs',()=>{
+    const legacy=people.map(({githubUserId,...p})=>p);
+    let s=createSession({id:'old',workspaceId:'workspace-1',participants:legacy,driver:'a',navigator:'b',preferredRole:'driver',point,at:1000});
+    assert.equal(parseSession(s).participants[0].githubUserId,undefined);
+    s=appendEvent(s,{kind:'link-account',participant:'a',githubUserId:1},2000);
+    assert.equal(s.participants[0].id,'a');assert.deepEqual(parseSession(s),s);
+    assert.throws(()=>appendEvent(s,{kind:'link-account',participant:'b',githubUserId:1},3000),{code:'invalid'});
+    assert.throws(()=>appendEvent(s,{kind:'link-account',participant:'a',githubUserId:2},3000),{code:'invalid'});
+    for(const id of [0,-1,1.5,Number.MAX_SAFE_INTEGER+1])assert.throws(()=>createSession({id:'bad',workspaceId:'workspace-1',
+        participants:[{...people[0],githubUserId:id},people[1]],driver:'a',navigator:'b',preferredRole:'driver',point,at:1000}),{code:'invalid'});
 });
