@@ -1,7 +1,7 @@
 # TurboWarp Plus Editor Pair Programming
 
 同じPC・同じ画面を共有するペアの、役割交代・代表者・共同コミット・振り返りを扱うMPL-2.0の独立パッケージです。
-追跡先: [Editor #883](https://github.com/kubohiroya/turbowarp-plus-editor/issues/883)。この版はローカル実装候補で、npmと新しいGitHubリポジトリへの公開はまだ行っていません。
+追跡先: [Editor #883](https://github.com/kubohiroya/turbowarp-plus-editor/issues/883)。役割交代・共同コミット・複数GitHubアカウントと振り返りを支援する独立パッケージです。
 
 ## 操作
 
@@ -26,7 +26,7 @@ Gitの作者・コミッターは代表者とし、本文のDrivers/Navigators�
 
 ペア作業中に選べる代表者は、その作業の参加者です。選択を切り替えてもドライバー・ナビゲーターと既存コミットは変更しません。👥ボタンは引き続きドライバーを表示し、役割交代と振り返りを開きます。共通設定の「ペアプロ設定」からも同じ記録を操作します。
 
-UIはこのパッケージが所有します。Editorはマウントの結線、WorkbenchはGitとの接続を担当します。右上の配置はScratch GUIの既存メニューバーから任意の`renderAccountControls`接続口を呼ぶ1行で行い、接続口がないGUI単体では従来の表示を維持します。現在はローカルの組み立て候補で、GUIの変更・パッケージ・Editorの公開は別途行います。
+UIはこのパッケージが所有します。Editorはマウントの結線、WorkbenchはGitとの接続を担当します。右上の配置はScratch GUIの既存メニューバーから任意の`renderAccountControls`接続口を呼ぶ最小の結線で行い、接続口がないGUI単体では従来の表示を維持します。公開するEditorでは、対応するGUIリビジョンとこのパッケージのバージョンを固定します。
 
 ## タイムラインと保存
 
