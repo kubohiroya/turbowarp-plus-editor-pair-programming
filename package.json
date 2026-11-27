@@ -1,0 +1,15 @@
+{
+  "name": "@kubohiroya/turbowarp-plus-editor-pair-programming",
+  "version": "0.1.0",
+  "description": "Pair programming roles, shared commit attribution and retrospective timeline for TurboWarp Plus Editor",
+  "type": "module",
+  "license": "MPL-2.0",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "repository": {"type": "git", "url": "git+https://github.com/kubohiroya/turbowarp-plus-editor-pair-programming.git"},
+  "exports": {".": {"types": "./dist/index.d.ts", "default": "./dist/index.js"}, "./styles.css": "./src/styles.css"},
+  "files": ["dist", "src", "tsconfig.json", "README.ja.md", "LICENSE"],
+  "scripts": {"build": "tsc -p tsconfig.json", "test": "npm run build && node --test test/*.test.js", "test:browser": "node --test test/*.browser.js", "prepack": "npm run build"},
+  "devDependencies": {"typescript": "6.0.3", "@playwright/test": "1.64.1"},
+  "publishConfig": {"access": "public"}
+}

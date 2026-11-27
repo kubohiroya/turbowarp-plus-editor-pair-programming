@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {appendEvent, composeCommit, createSession, parseSession, roleTotals, roles, suggestRepresentative, summarizePushWork} from '../dist/index.js';
+const people = [{id:'a',login:'alice',name:'Alice',email:'alice@example.test'},
+    {id:'b',login:'bob',name:'Bob',email:'bob@example.test'}];
+const point = {branch:'main',head:'a'.repeat(40)};
+const start = () => createSession({id:'session-1',workspaceId:'workspace-1',participants:people,
+    driver:'a',navigator:'b',preferredRole:'driver',point,at:1000});
+const swap = {kind:'swap',driver:'b',navigator:'a',method:'continue',point};
+const checkpoint = {kind:'checkpoint',point};
+
+test('one shared commit retains both roles after several swaps and excludes the author from duplicate trailers',()=>{
+    let s=start(); s=appendEvent(s,swap,11000); s=appendEvent(s,{...swap,driver:'a',navigator:'b'},16000);
+    s=appendEvent(s,checkpoint,21000);
+    const range={sessionId:s.id,from:0,to:3};
+    const result=composeCommit(s,range,'b','Add collision handling');
+    assert.deepEqual(result.author,{name:'Bob',email:'bob@example.test'});
+    assert.match(result.message,/Drivers: Alice \(@alice\), Bob \(@bob\)/);
+    assert.match(result.message,/Navigators: Alice \(@alice\), Bob \(@bob\)/);
+    assert.match(result.message,/Co-authored-by: Alice <alice@example.test>/);
+    assert.doesNotMatch(result.message,/Co-authored-by: Bob/);
+});
+test('role priority changes the default and pauses do not count',()=>{
+    let s=start(); s=appendEvent(s,{kind:'pause',point},11000); s=appendEvent(s,{kind:'resume',point},111000);
+    s=appendEvent(s,swap,121000); s=appendEvent(s,checkpoint,131000);
+    const range={sessionId:s.id,from:0,to:4};
+    assert.equal(suggestRepresentative(s,[range]).participant,'a');
+    s=appendEvent(s,{kind:'preference',role:'navigator'},131000);
+    assert.equal(suggestRepresentative(s,[range]).participant,'b');
+    const totals=roleTotals(s,[range]); assert.equal(totals[0].driverMs,20000); assert.equal(totals[1].driverMs,10000);
+});
+test('overlapping commit ranges are a union rather than duplicated work',()=>{
+    let s=appendEvent(start(),checkpoint,11000); s=appendEvent(s,swap,11000); s=appendEvent(s,checkpoint,21000);
+    const one={sessionId:s.id,from:0,to:1}, all={sessionId:s.id,from:0,to:3};
+    assert.deepEqual(roleTotals(s,[one,all,all]),roleTotals(s,[all]));
+});
+test('ties keep only a tied previous representative; zero time requests a choice',()=>{
+    let s=start(); assert.equal(suggestRepresentative(s).participant,null);
+    s=appendEvent(s,checkpoint,11000); s=appendEvent(s,swap,11000); s=appendEvent(s,checkpoint,21000);
+    assert.equal(suggestRepresentative(s).participant,null);
+    s=appendEvent(s,{kind:'representative',participant:'b'},21000);
+    assert.equal(suggestRepresentative(s).participant,'b');
+    assert.equal(suggestRepresentative(s,[{sessionId:s.id,from:0,to:1}]).participant,'a');
+});
+test('zero-duration role changes retain contributors without claiming measured work',()=>{
+    let s=appendEvent(start(),swap,1000); s=appendEvent(s,checkpoint,1000);
+    const range={sessionId:s.id,from:0,to:2};
+    assert.equal(suggestRepresentative(s,[range]).participant,null);
+    assert.match(composeCommit(s,range,'a','Change').message,/Drivers: Alice.*Bob/);
+});
+test('backward time, invalid roles and trailer injection are rejected',()=>{
+    assert.throws(()=>appendEvent(start(),swap,999));
+    assert.throws(()=>appendEvent(start(),{...swap,navigator:'b'},1001));
+    assert.throws(()=>createSession({id:'s',workspaceId:'w',participants:[{...people[0],name:'Alice\nCo-authored-by: X'},people[1]],
+        driver:'a',navigator:'b',preferredRole:'driver',point,at:0}));
+});
+test('persistence whitelists input fields and rejects corrupt sequence, revision and future schema',()=>{
+    let s=start(); s=appendEvent(s,{...checkpoint,bearer:'must-not-persist'},11000);
+    const loaded=parseSession({...s,accessToken:'must-not-persist',participants:[{...people[0],bearer:'secret'},people[1]]});
+    assert.doesNotMatch(JSON.stringify(loaded),/secret|bearer|accessToken|must-not-persist/);
+    assert.deepEqual(parseSession(JSON.parse(JSON.stringify(s))),s);
+    assert.throws(()=>parseSession({...s,schema:2})); assert.throws(()=>parseSession({...s,revision:9}));
+    assert.throws(()=>parseSession({...s,events:[s.events[0],{...s.events[1],seq:7}]}));
+});
+test('late representative handoff preserves the recorded commit author and attribution',()=>{
+    let s=appendEvent(start(),checkpoint,11000); const range={sessionId:s.id,from:0,to:1};
+    const commit=composeCommit(s,range,'a','Change');
+    s=appendEvent(s,{kind:'commit',oid:'b'.repeat(40),range,representative:'a'},11000);
+    s=appendEvent(s,{kind:'representative',participant:'b'},12000);
+    assert.equal(roles(s).representative,'b'); assert.equal(s.events[2].representative,'a');
+    assert.equal(commit.author.name,'Alice');
+    assert.deepEqual(appendEvent(s,{kind:'commit',oid:'b'.repeat(40),range,representative:'a'},12000),s);
+});
+
+test('restoring a session excludes the unobserved gap and keeps the real record time',()=>{
+    let s=appendEvent(start(),checkpoint,11000);
+    s=appendEvent(s,{kind:'suspend',point,lastActiveAt:11000},111000);
+    s=appendEvent(s,{kind:'resume',point},111000);s=appendEvent(s,checkpoint,121000);
+    assert.equal(roleTotals(s)[0].driverMs,20000);assert.equal(s.events[2].at,111000);
+    assert.deepEqual(parseSession(s),s);
+});
+test('outgoing commits across sessions aggregate only explicitly linked work and deduplicate overlapping ranges',()=>{
+    let a=appendEvent(start(),checkpoint,11000);const ra={sessionId:a.id,from:0,to:1};
+    a=appendEvent(a,{kind:'commit',oid:'b'.repeat(40),range:ra,representative:'a'},11000);
+    a=appendEvent(a,{kind:'commit',oid:'c'.repeat(40),range:ra,representative:'a'},11000);
+    let b=createSession({id:'session-2',workspaceId:'workspace-1',participants:people,driver:'b',navigator:'a',preferredRole:'driver',point,at:21000});
+    b=appendEvent(b,checkpoint,41000);b=appendEvent(b,{kind:'commit',oid:'d'.repeat(40),range:{sessionId:b.id,from:0,to:1},representative:'b'},41000);
+    const summary=summarizePushWork([a,b],['b'.repeat(40),'c'.repeat(40),'d'.repeat(40)]);
+    assert.equal(summary.sessions.length,2);assert.equal(summary.totals.find(t=>t.participant.id==='a').driverMs,10000);
+    assert.equal(summary.totals.find(t=>t.participant.id==='b').driverMs,20000);
+    assert.deepEqual(summarizePushWork([a,b],['e'.repeat(40)]).totals,[]);
+});
