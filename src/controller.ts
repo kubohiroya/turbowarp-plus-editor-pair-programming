@@ -16,7 +16,7 @@ export interface AccountView {
 }
 export interface AccountConnections {
     modes: readonly ('desktop' | 'cloudflare')[];
-    begin(remote: string, mode?: 'desktop' | 'cloudflare'): Promise<AccountView>;
+    begin(remote: string, mode?: 'desktop' | 'cloudflare', write?: boolean): Promise<AccountView>;
     refresh(id: string): Promise<AccountView>;
     list(): AccountView[];
     bind(id: string): GetSession;

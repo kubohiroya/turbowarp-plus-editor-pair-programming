@@ -22,7 +22,8 @@ const en = {
     saved: 'Recorded on this device', method: 'Handoff method',
     interrupted: 'Restored paused; time since the last recorded event was excluded.',
     readOnly: 'Viewing a past session or a session open in another tab.', unlinked: 'No work record is linked to this commit.',
-    connections: 'Participants and GitHub connections'
+    connections: 'Participants and GitHub connections', allowPush: 'Connect for push', canPush: 'Push connection ready',
+    pushAuth: 'Connect the representative for push under Participants and GitHub connections.', disconnect: 'Disconnect account'
 };
 const ja: typeof en = {
     title: 'ペアプログラミング', driver: 'ドライバー', navigator: 'ナビゲーター', representative: '代表者',
@@ -43,7 +44,8 @@ const ja: typeof en = {
     saved: 'この端末に記録', method: '引き継ぎ方法',
     interrupted: '休憩状態で復元（前回の記録以降の未観測時間を集計から除外）',
     readOnly: '過去のセッション、または別タブで開いているセッションを閲覧しています。', unlinked: 'このコミットに結びついた作業記録はありません。',
-    connections: '参加者とGitHub接続'
+    connections: '参加者とGitHub接続', allowPush: 'プッシュ用に接続', canPush: 'プッシュ用の接続あり',
+    pushAuth: '「参加者とGitHub接続」で代表者をプッシュ用に接続してください。', disconnect: 'アカウントを切断'
 };
 export const labelsFor = (locale: string) => locale.startsWith('ja') ? ja : en;
 function node<K extends keyof HTMLElementTagNameMap>(document: Document, tag: K, text?: string) {
@@ -88,6 +90,10 @@ export function confirmRepresentative(document: Document, controller: PairContro
     let selectedRange = {...ranges[0]};
     const update = () => {
         accept.disabled = !chooser.value;
+        if (kind === 'push') {
+            const login = people.find(p => p.id === chooser.value)?.login.toLowerCase();
+            accept.disabled ||= !controller.host.accounts.list().some(a => a.state.status === 'connected' && a.write && a.state.account?.login.toLowerCase() === login);
+        }
         if (kind === 'commit') {
             list.replaceChildren();
             for (const total of roleTotals(session, [selectedRange]).filter(t => t.driver || t.navigator)) list.append(node(document, 'li',
@@ -106,7 +112,7 @@ export function confirmRepresentative(document: Document, controller: PairContro
             label: `${new Date(e.at).toLocaleTimeString(locale)} · ${e.seq === 0 ? l.start : e.kind === 'swap' ? l.swap : l.back}`})), String(ranges[0].from));
         range.onchange = () => {selectedRange = {...ranges[0], from: Number(range.value)}; update();};
         dialog.append(field(document, l.back, range), preview);
-    }
+    } else dialog.append(node(document, 'p', l.pushAuth));
     update();
     const result = new Promise<CommitChoice>(resolve => {
         let settled = false;
@@ -155,10 +161,18 @@ export async function openPairPanel(document: Document, controller: PairControll
             const email = node(document, 'input'); email.type = 'email'; email.value = identity.email; email.maxLength = 256;
             email.oninput = () => {identity.email = email.value;};
             section.append(field(document, l.name, name), field(document, l.email, email), node(document, 'small', l.emailHelp));
+            section.append(view.write ? node(document, 'small', l.canPush) : button(document, l.allowPush, () => {
+                void run(async () => {
+                    const workspace = await controller.host.workspace();
+                    if (!workspace?.remote) throw new Error('remote');
+                    await controller.host.accounts.begin(workspace.remote, view.mode ?? undefined, true);
+                });
+            }, controller.busy));
             if (saved) section.append(button(document, l.check, () => {
                 void run(async () => {await controller.host.accounts.refresh(view.id); controller.bindParticipant(saved, view.id);});
             }, controller.busy));
         }
+        section.append(button(document, l.disconnect, () => {void run(() => controller.host.accounts.disconnect(view.id));}, controller.busy));
         parent.append(section);
     };
     const render = () => {

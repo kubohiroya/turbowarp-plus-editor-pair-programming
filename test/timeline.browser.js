@@ -21,7 +21,7 @@ test('headless pair UI records swaps, preserves shared attribution, hands push t
         const api=window.api=await import('/dist/index.js'),root=await navigator.storage.getDirectory();
         const store=window.store=api.createIndexedDbStore(indexedDB),id=await store.workspace(root);
         window.time=1000000;window.sent=[];
-        const accounts={modes:['desktop'],list:()=>['alice','bob'].map(login=>({id:login,state:{status:'connected',account:{login}}})),
+        const accounts={modes:['desktop'],list:()=>['alice','bob'].map(login=>({id:login,write:true,state:{status:'connected',account:{login}}})),
             bind:login=>async(remote,write)=>{window.sent.push({login,remote,write});return {connection:{mode:'desktop',proxyOrigin:'http://127.0.0.1:4000'},account:{login},bearer:'SECRET_ONLY_IN_MEMORY',expiresAt:Date.now()+60000};},
             refresh:async id=>({id,state:{status:'connected',account:{login:id}}}),dispose:async()=>{}};
         const host=window.host={store,accounts,now:()=>window.time,workspace:async()=>({id,root,point:{branch:'main',head:'a'.repeat(40)},remote:'https://github.com/owner/repo.git'}),

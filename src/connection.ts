@@ -21,7 +21,8 @@ export function createPairConnectionSettings<T extends BaseSettings>(base: T, ge
     return {...base,
         getView() {
             const view = selected();
-            return view ? {...base.getView(), ...view, mode: view.mode ?? base.getView().mode, write: view.write === true} : base.getView();
+            return view ? {...base.getView(), ...view, mode: view.mode ?? base.getView().mode,
+                write: accounts.list().some(a => a.state.status === 'connected' && a.write === true)} : base.getView();
         },
         async getSession(target?: string, write = false, review = false) {
             const session = getController()?.session;
