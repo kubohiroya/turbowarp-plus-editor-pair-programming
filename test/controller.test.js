@@ -87,3 +87,11 @@ test('the commit review can include earlier work when files were split across co
     const second=await f.controller.prepareCommit('Second file',async(_s,range)=>({representative:'b',range:{...range,from:0}}));
     assert.equal(second.collaboration.range.from,0);assert.match(second.message,/Drivers: Alice.*Bob/);
 });
+
+test('a branch changed during push confirmation cannot send an unreviewed head',async()=>{
+    const f=fixture();await f.start();const workspace=await f.host.workspace();let point=workspace.point,sent=false;
+    f.host.workspace=async()=>({...workspace,point});
+    await assert.rejects(f.controller.runPush([],async()=>{point={branch:'other',head:'c'.repeat(40)};return 'a';},
+        async()=>{sent=true;}),{code:'changed'});
+    assert.equal(sent,false);assert.equal(roles(f.controller.session).representative,null);
+});

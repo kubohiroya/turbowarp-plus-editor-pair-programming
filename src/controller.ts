@@ -180,11 +180,18 @@ export class PairController {
             const accountId = this.confirmedAccounts.get(id) ?? this.host.accounts.list().find(a =>
                 a.state.status === 'connected' && a.state.account?.login.toLowerCase() === person?.login.toLowerCase())?.id;
             if (!person || !accountId) throw new PairError('representative');
-            await this.current();
+            const checkSelection = async () => {
+                const current = await this.current();
+                if (current.point.branch !== workspace.point.branch || current.point.head !== workspace.point.head ||
+                    current.remote !== workspace.remote) throw new PairError('changed');
+            };
+            await checkSelection();
             await this.append({kind: 'representative', participant: id, identity: person});
             const getSession = this.host.accounts.bind(accountId);
             return execute(async (remote, write, review) => {
+                await checkSelection();
                 const value = await getSession(remote, write, review);
+                await checkSelection();
                 if (!value || value.account.login.toLowerCase() !== person.login.toLowerCase()) throw new PairError('representative');
                 return value;
             });
