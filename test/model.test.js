@@ -118,3 +118,15 @@ test('legacy identity links preserve participant IDs and reject duplicate or inv
     for(const id of [0,-1,1.5,Number.MAX_SAFE_INTEGER+1])assert.throws(()=>createSession({id:'bad',workspaceId:'workspace-1',
         participants:[{...people[0],githubUserId:id},people[1]],driver:'a',navigator:'b',preferredRole:'driver',point,at:1000}),{code:'invalid'});
 });
+
+test('a representative added during push obeys the reload rules so the session stays readable',()=>{
+    const carol={id:'github-user:3',githubUserId:3,login:'carol',name:'Carol',email:'carol@example.test'};
+    const added=appendEvent(start(),{kind:'representative',participant:carol.id,identity:carol},2000);
+    assert.equal(parseSession(JSON.parse(JSON.stringify(added))).participants.length,3);
+    assert.throws(()=>appendEvent(start(),{kind:'representative',participant:'other',identity:{...carol,id:'other',login:'ALICE'}},2000),{code:'invalid'});
+    assert.throws(()=>appendEvent(start(),{kind:'representative',participant:'other',identity:{...carol,id:'other',githubUserId:1}},2000),{code:'invalid'});
+    let full=start();
+    for(let n=3;n<=16;n++)full=appendEvent(full,{kind:'representative',participant:'p'+n,identity:{id:'p'+n,githubUserId:n,login:'user'+n,name:'User '+n,email:`u${n}@example.test`}},2000);
+    assert.equal(parseSession(JSON.parse(JSON.stringify(full))).participants.length,16);
+    assert.throws(()=>appendEvent(full,{kind:'representative',participant:'p17',identity:{id:'p17',githubUserId:17,login:'user17',name:'User 17',email:'u17@example.test'}},2000),{code:'invalid'});
+});

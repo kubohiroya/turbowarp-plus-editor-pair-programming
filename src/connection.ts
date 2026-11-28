@@ -19,7 +19,8 @@ export function createPairConnectionSettings<T extends BaseSettings>(base: T, ge
         pending = view.id;
         if (view.state.status === 'connected') {
             const controller = getController();
-            if (controller) await controller.selectAccount(view.id);
+            // During pair work only participants can represent; any other account stays connected without being selected.
+            if (controller?.canSelectAccount(view)) await controller.selectAccount(view.id);
             fallback = view.id; pending = undefined;
         }
     };

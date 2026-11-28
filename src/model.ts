@@ -114,7 +114,12 @@ export function appendEvent(session: PairSession, input: EventInput, at: number)
         clean = {kind: input.kind, text: input.text}; break;
     case 'representative': {
         const identity = input.identity && participant(input.identity);
-        if (!has(input.participant) && (!identity || identity.id !== input.participant)) throw new PairError('invalid');
+        if (!has(input.participant)) {
+            // An added participant must satisfy the same rules createSession applies on reload, or the session becomes unreadable.
+            if (!identity || identity.id !== input.participant || session.participants.length >= 16 ||
+                session.participants.some(p => p.login.toLowerCase() === identity.login.toLowerCase() ||
+                    identity.githubUserId !== undefined && p.githubUserId === identity.githubUserId)) throw new PairError('invalid');
+        }
         clean = {kind: input.kind, participant: input.participant, ...identity && {identity}}; break;
     }
     case 'preference':

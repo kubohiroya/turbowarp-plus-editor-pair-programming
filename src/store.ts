@@ -21,20 +21,22 @@ export function createIndexedDbStore(factory: IDBFactory): SessionStore {
             resolve(request.result);
         };
     });
-    const read = async (name: string, key?: IDBValidKey) => {
+    const read = async (name: string, key?: IDBValidKey, index?: string) => {
         const db = await connect();
         return new Promise<unknown>((resolve, reject) => {
-            const tx = db.transaction(name, 'readonly');
-            const request = key === undefined ? tx.objectStore(name).getAll() : tx.objectStore(name).get(key);
+            const tx = db.transaction(name, 'readonly'), store = tx.objectStore(name);
+            const request = index ? store.index(index).getAll(key) : key === undefined ? store.getAll() : store.get(key);
             tx.oncomplete = () => resolve(request.result);
             tx.onerror = tx.onabort = () => reject(tx.error ?? new PairError('unavailable'));
         });
     };
     return {
         async load(id) {const raw = await read('sessions', id); return raw ? parseSession(raw) : null;},
+        /** Unreadable records (corrupt, or written by a newer version) are skipped and kept as they are, never rewritten. */
         async list(workspaceId) {
-            return (await read('sessions') as unknown[]).map(parseSession).filter(s => s.workspaceId === workspaceId)
-                .sort((a, b) => b.events[0].at - a.events[0].at);
+            return (await read('sessions', workspaceId, 'workspaceId') as unknown[]).flatMap(raw => {
+                try {return [parseSession(raw)];} catch {return [];}
+            }).filter(s => s.workspaceId === workspaceId).sort((a, b) => b.events[0].at - a.events[0].at);
         },
         async save(input, expectedRevision) {
             const session = parseSession(input);
