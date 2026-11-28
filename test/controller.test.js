@@ -265,3 +265,15 @@ test('connecting a non-participant during pair work succeeds without changing th
     assert.equal(roles(f.controller.session).representative,'a');assert.equal(settings.getView().state.account.id,1);
     await settings.connect('https://github.com/owner/repo');
 });
+
+test('only an automatic pause offers to resume, and resuming or ending withdraws the offer',async()=>{
+    const f=fixture();let changes=0;f.controller.subscribe(()=>{changes++;});
+    f.controller.suggestResume();assert.equal(f.controller.resumeSuggested,false);
+    await f.start();f.controller.dismissResume();
+    await f.controller.command('pause');assert.equal(f.controller.resumeSuggested,false);
+    const before=changes;f.controller.suggestResume();assert.equal(f.controller.resumeSuggested,true);assert.ok(changes>before);
+    await f.controller.command('note','away');assert.equal(f.controller.resumeSuggested,true);
+    await f.controller.command('resume');assert.equal(f.controller.resumeSuggested,false);
+    await f.controller.command('pause');f.controller.suggestResume();await f.controller.command('end');
+    assert.equal(f.controller.resumeSuggested,false);
+});

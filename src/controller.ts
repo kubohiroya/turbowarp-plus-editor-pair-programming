@@ -58,6 +58,8 @@ export class PairController {
     readonly signingOut = new Set<string>();
     signOutHistoryPending = false;
     pushInterrupted = false;
+    /** Set when work was paused automatically (hidden page or restart); cleared on resume, end or dismissal. */
+    private resumeRequested = false;
     private pushing = false;
     private soloAccount: number | null = null;
     private soloWasSelected = false;
@@ -68,6 +70,14 @@ export class PairController {
     private changed() {for (const listener of this.listeners) listener();}
     now() {return Math.max(this.host.now?.() ?? Date.now(), this.session?.events.at(-1)?.at ?? 0);}
     get activePair() {return !!this.session && !roles(this.session).ended;}
+    /** The toolbar offers to resume only an automatic pause; a pause the pair chose stays quiet. */
+    get resumeSuggested() {
+        if (!this.resumeRequested || !this.session || !this.editable) return false;
+        const state = roles(this.session);
+        return state.paused && !state.ended;
+    }
+    suggestResume() {if (!this.resumeRequested) {this.resumeRequested = true; this.changed();}}
+    dismissResume() {if (this.resumeRequested) {this.resumeRequested = false; this.changed();}}
     selectedAccount() {
         const person = this.activePair ? this.session!.participants.find(p => p.id === roles(this.session!).representative) : undefined;
         const id = this.activePair ? person?.githubUserId : this.soloAccount;
@@ -245,6 +255,7 @@ export class PairController {
         return this.exclusive(async () => {
             const workspace = await this.current();
             await this.append(kind === 'note' ? {kind, text: text!} : {kind, point: workspace.point});
+            if (kind !== 'note') this.resumeRequested = false;
         });
     }
     async swap(method: HandoffMethod, branch?: string, assignment?: {driver: string; navigator: string}) {

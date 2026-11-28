@@ -48,7 +48,10 @@ const en = {
     identityRequired: 'Reconnect and verify the GitHub user ID. A login name alone cannot authorize pair operations.',
     savedParticipant: 'Saved participant', chooseParticipant: 'Choose a saved participant', linkAccount: 'Verify saved participant',
     confirmLegacy: 'Confirm that this GitHub account belongs to the saved participant. Names, previous commits and role history will remain unchanged.',
-    identityLinked: 'GitHub account verified', githubId: 'GitHub user ID'
+    identityLinked: 'GitHub account verified', githubId: 'GitHub user ID',
+    resumePrompt: 'Paused while you were away. Resume pair work?', resumeNow: 'Resume', dismissResume: 'Stay paused',
+    unavailableHelp: 'Open a Git project folder to swap roles, make shared commits and review the timeline.',
+    openFolder: 'Open project folder'
 };
 const ja: typeof en = {
     accountTitle: 'アカウント・ペアプロ', accountMenu: 'アカウント・ペアプロ', chooseAccount: '代表者にする',
@@ -95,7 +98,10 @@ const ja: typeof en = {
     identityRequired: '再接続してGitHubユーザーIDを確認してください。ログイン名だけではペアの操作を許可できません。',
     savedParticipant: '保存済みの参加者', chooseParticipant: '保存済みの参加者を選択', linkAccount: '保存済みの参加者を本人確認',
     confirmLegacy: 'このGitHubアカウントが保存済みの参加者本人のものか確認してください。名前、既存コミット、役割の履歴は変更しません。',
-    identityLinked: 'GitHubアカウントの本人確認', githubId: 'GitHubユーザーID'
+    identityLinked: 'GitHubアカウントの本人確認', githubId: 'GitHubユーザーID',
+    resumePrompt: '休憩中です。ペア作業を再開しますか？', resumeNow: '再開', dismissResume: '休憩を続ける',
+    unavailableHelp: 'Git管理された作品フォルダーを開くと、役割交代・共同コミット・振り返りを使えます。',
+    openFolder: '作品フォルダーを開く'
 };
 export const labelsFor = (locale: string) => locale.startsWith('ja') ? ja : en;
 function node<K extends keyof HTMLElementTagNameMap>(document: Document, tag: K, text?: string) {
@@ -572,11 +578,27 @@ export function registerPairController(vm: object, controller: PairController) {
     return () => {if (controllers.get(vm) === controller) {controllers.delete(vm); registrations.get(vm)?.forEach(listener => listener());}};
 }
 export const pairControllerFor = (vm: object) => controllers.get(vm);
-export function mountPairProgrammingControls(element: HTMLElement, vm: object, locale = 'en') {
+function openUnavailable(document: Document, locale: string, openFolder: (() => void) | undefined, returnFocus: HTMLElement) {
+    const l = labelsFor(locale), dialog = node(document, 'dialog'); dialog.className = 'tw-pair-dialog tw-pair-unavailable';
+    dialog.setAttribute('aria-label', l.title);
+    const close = () => {dialog.close();};
+    dialog.addEventListener('close', () => {dialog.remove(); if (returnFocus.isConnected) returnFocus.focus();}, {once: true});
+    dialog.append(node(document, 'h2', l.title), node(document, 'p', l.unavailableHelp));
+    if (openFolder) dialog.append(button(document, l.openFolder, () => {close(); openFolder();}));
+    dialog.append(button(document, l.close, close));
+    document.body.append(dialog); dialog.showModal();
+    dialog.querySelector<HTMLButtonElement>('button')?.focus();
+}
+export interface PairProgrammingControlOptions {
+    /** Opens the host's project folder chooser; shown in the guidance while no Git project folder is open. */
+    openFolder?: () => void;
+}
+export function mountPairProgrammingControls(element: HTMLElement, vm: object, locale = 'en', options: PairProgrammingControlOptions = {}) {
     const l = labelsFor(locale), document = element.ownerDocument;
     const control = button(document, l.title, () => {
         const controller = controllers.get(vm);
         if (controller) void openPairPanel(document, controller, locale);
+        else openUnavailable(document, locale, options.openFolder, control);
     });
     control.className = 'tw-pair-trigger';
     control.setAttribute('aria-haspopup', 'dialog');
@@ -584,11 +606,25 @@ export function mountPairProgrammingControls(element: HTMLElement, vm: object, l
     const indicator = node(document, 'span'); indicator.className = 'tw-pair-trigger__driver';
     indicator.setAttribute('aria-hidden', 'true');
     const portrait = node(document, 'span'); portrait.className = 'tw-pair-trigger__portrait'; portrait.hidden = true;
-    control.replaceChildren(icon, portrait, indicator); element.append(control);
+    control.replaceChildren(icon, portrait, indicator);
+    // Announced politely so a returning pair hears that work is paused without losing focus.
+    const prompt = node(document, 'span'); prompt.className = 'tw-pair-resume'; prompt.setAttribute('aria-live', 'polite');
+    const resume = button(document, '▶ ' + l.resumeNow, () => {
+        const controller = controllers.get(vm);
+        if (controller) void controller.command('resume').catch(() => {});
+    });
+    resume.className = 'tw-pair-resume__button'; resume.title = l.resumePrompt; resume.setAttribute('aria-label', l.resumePrompt);
+    const dismiss = button(document, '×', () => {controllers.get(vm)?.dismissResume();});
+    dismiss.className = 'tw-pair-resume__dismiss'; dismiss.title = l.dismissResume; dismiss.setAttribute('aria-label', l.dismissResume);
+    element.append(control, prompt);
     let stop: (() => void) | undefined;
     const update = () => {
         const controller = controllers.get(vm), session = controller?.session;
-        control.disabled = !controller;
+        control.disabled = false;
+        if (controller?.resumeSuggested) {
+            if (!prompt.hasChildNodes()) prompt.replaceChildren(resume, dismiss);
+            resume.disabled = dismiss.disabled = controller.busy;
+        } else if (prompt.hasChildNodes()) prompt.replaceChildren();
         if (session && !roles(session).ended) {
             const state = roles(session), person = (id: string) => session.participants.find(p => p.id === id)?.name ?? id;
             indicator.hidden = false;
@@ -614,7 +650,7 @@ export function mountPairProgrammingControls(element: HTMLElement, vm: object, l
     let listeners = registrations.get(vm);
     if (!listeners) registrations.set(vm, listeners = new Set());
     listeners.add(bind); bind();
-    return () => {stop?.(); listeners!.delete(bind); control.remove();};
+    return () => {stop?.(); listeners!.delete(bind); control.remove(); prompt.remove();};
 }
 
 /** The header avatar and Git connection actions share this controller and its account pool. */

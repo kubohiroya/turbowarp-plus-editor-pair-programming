@@ -85,12 +85,20 @@ export function createPairProgrammingIntegration(options: PairIntegrationOptions
             } else editable = true;
         }
         await controller.open(!editable || acquired);
-        if ((changed || acquired) && editable && controller.session) await controller.recover();
+        if ((changed || acquired) && editable && controller.session) {
+            const before = controller.session.revision;
+            await controller.recover();
+            // Restored after a restart in the paused state: offer to resume, as after an automatic pause.
+            if (controller.session && controller.session.revision !== before) controller.suggestResume();
+        }
     })().finally(() => {restoring = undefined;});
     const pause = () => {
         const session = controller.session;
         if (editable && !controller.busy && session && !roles(session).paused && !roles(session).ended)
-            void controller.command('pause').catch(() => {});
+            void controller.command('pause').then(() => {
+                // Returning to the page offers to resume; the pause itself stays in the record.
+                controller.suggestResume();
+            }, () => {});
     };
     const visibility = () => {if (document.visibilityState === 'hidden') pause();};
     let shutdown: Promise<{pending: boolean}> | undefined;

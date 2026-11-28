@@ -35,3 +35,13 @@
 .tw-pair-account-slot{order:100;display:flex;align-items:center;flex:none}
 .tw-pair-divider{block-size:0;border:0;border-block-start:1px solid #ccd2df;border-block-start-color:color-mix(in srgb,currentColor 25%,transparent);margin:.75rem 0}
 .tw-pair-account-menu .tw-pair-divider{margin:.45rem .25rem}
+.tw-pair-trigger[data-state=unavailable]{opacity:.7}
+.tw-pair-resume{display:inline-flex;align-items:center;align-self:center;gap:.125rem;margin-block-start:.5rem;margin-inline-end:.25rem}
+.tw-pair-resume:empty{display:none}
+.tw-pair-resume button{box-sizing:border-box;block-size:1.75rem;border:0;font:inherit;font-size:.75rem;cursor:pointer;white-space:nowrap}
+.tw-pair-resume__button{padding-inline:.7rem;border-radius:.875rem;background:var(--menu-bar-foreground,#fff);color:var(--menu-bar-background,#855cd6);font-weight:700;box-shadow:0 0 0 2px color-mix(in srgb,var(--menu-bar-foreground,#fff) 45%,transparent)}
+.tw-pair-resume__button:hover{filter:brightness(.92)}
+.tw-pair-resume__dismiss{inline-size:1.75rem;border-radius:50%;background:transparent;color:var(--menu-bar-foreground,inherit)}
+.tw-pair-resume__dismiss:hover{background:var(--ui-black-transparent,#0000001a)}
+.tw-pair-resume button:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.tw-pair-resume button:disabled{opacity:.5;cursor:default}

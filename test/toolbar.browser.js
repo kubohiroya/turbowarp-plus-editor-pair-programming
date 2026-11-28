@@ -33,12 +33,20 @@ test('toolbar icon opens the panel and tracks driver, pause, end and controller 
     await page.evaluate(async () => {
         const api = window.api = await import('/dist/index.js');
         window.vm = {};
-        window.unmount = api.mountPairProgrammingControls(document.querySelector('header'), window.vm, 'ja');
+        window.folderOpened = 0;
+        window.unmount = api.mountPairProgrammingControls(document.querySelector('header'), window.vm, 'ja', {openFolder: () => {window.folderOpened++;}});
     });
     const trigger = page.locator('.tw-pair-trigger'), name = trigger.locator('.tw-pair-trigger__driver');
-    assert.equal(await trigger.isDisabled(), true);
+    assert.equal(await trigger.isEnabled(), true); assert.equal(await trigger.getAttribute('data-state'), 'unavailable');
     assert.equal(await trigger.textContent(), '👥');
     assert.equal(await trigger.getAttribute('aria-haspopup'), 'dialog');
+    // Without a Git project folder the button explains how to start and offers the host's folder chooser.
+    await trigger.click();
+    const guide = page.getByRole('dialog', {name: 'ペアプログラミング', exact: true});
+    assert.match(await guide.textContent(), /Git管理された作品フォルダーを開くと/);
+    await guide.getByRole('button', {name: '作品フォルダーを開く', exact: true}).click();
+    assert.equal(await guide.count(), 0); assert.equal(await page.evaluate(() => window.folderOpened), 1);
+    assert.equal(await page.evaluate(() => document.activeElement?.className), 'tw-pair-trigger');
     await page.evaluate(async () => {
         const root = await navigator.storage.getDirectory(), store = window.api.createIndexedDbStore(indexedDB);
         const id = await store.workspace(root);
@@ -64,14 +72,24 @@ test('toolbar icon opens the panel and tracks driver, pause, end and controller 
     assert.equal(await trigger.locator('.tw-pair-avatar__fallback').isVisible(), true);
     assert.equal(await name.textContent(), await page.evaluate(() => window.people[1].name));
     assert.equal(await name.evaluate(element => element.scrollWidth > element.clientWidth), true);
+    const resume = page.getByRole('button', {name: '休憩中です。ペア作業を再開しますか？', exact: true});
     await page.evaluate(() => window.controller.command('pause'));
     assert.equal(await trigger.getAttribute('data-state'), 'paused'); assert.match(await name.textContent(), /⏸$/);
-    await page.evaluate(() => window.controller.command('resume'));
-    assert.equal(await trigger.getAttribute('data-state'), 'active'); assert.doesNotMatch(await name.textContent(), /⏸/);
+    // A pause the pair chose stays quiet; an automatic pause offers to resume.
+    assert.equal(await resume.count(), 0);
+    await page.evaluate(() => window.controller.suggestResume());
+    assert.equal(await resume.isVisible(), true); assert.equal(await page.locator('.tw-pair-resume').getAttribute('aria-live'), 'polite');
+    await page.getByRole('button', {name: '休憩を続ける', exact: true}).click();
+    assert.equal(await resume.count(), 0); assert.equal(await trigger.getAttribute('data-state'), 'paused');
+    await page.evaluate(() => window.controller.suggestResume());
+    await resume.click();
+    await page.waitForFunction(() => document.querySelector('.tw-pair-trigger')?.dataset.state === 'active');
+    assert.doesNotMatch(await name.textContent(), /⏸/); assert.equal(await resume.count(), 0);
     await page.evaluate(() => window.controller.command('end'));
     assert.equal(await name.isVisible(), false); assert.equal(await trigger.getAttribute('aria-label'), 'ペアプログラミング');
-    await page.evaluate(() => window.unregister()); assert.equal(await trigger.isDisabled(), true);
+    await page.evaluate(() => window.unregister()); assert.equal(await trigger.getAttribute('data-state'), 'unavailable');
     await page.evaluate(() => window.unmount()); assert.equal(await trigger.count(), 0);
+    assert.equal(await page.locator('.tw-pair-resume').count(), 0);
     assert.ok(avatarRequests.some(request => new URL(request.url).pathname === '/u/1'));
     assert.ok(avatarRequests.some(request => new URL(request.url).pathname === '/u/2'));
     for (const request of avatarRequests) {
