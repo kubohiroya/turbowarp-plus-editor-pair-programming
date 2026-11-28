@@ -316,6 +316,13 @@ export class PairController {
         };
         return this.busy ? apply() : this.exclusive(apply);
     }
+    /** An ended session only governs a push that sends commits linked to recorded pair work. */
+    async pushNeedsPair(oids: readonly string[]) {
+        if (!this.session) return false;
+        if (!roles(this.session).ended) return true;
+        const workspace = await this.current();
+        return summarizePushWork(await this.host.store.list(workspace.id), oids).sessions.length > 0;
+    }
     async runPush<T>(oids: readonly string[], confirm: (session: PairSession, ranges: WorkRange[], summary: PushWork) => Promise<string | null>,
         execute: (getSession: GetSession) => Promise<T>): Promise<T | undefined> {
         return this.exclusive(async () => {
@@ -328,11 +335,14 @@ export class PairController {
             const summary = summarizePushWork(await this.host.store.list(workspace.id), oids);
             const id = await confirm(session, ranges, summary);
             if (!id) throw new PairError('cancelled');
-            const person = session.participants.find(p => p.id === id) ?? summary.totals.find(t => t.participant.id === id)?.participant;
+            const listed = session.participants.find(p => p.id === id) ?? summary.totals.find(t => t.participant.id === id)?.participant;
+            // A verified person from another session is this session's participant when the GitHub IDs match.
+            const person = listed && (session.participants.find(p => p.id === listed.id) ??
+                session.participants.find(p => isGitHubUserId(listed.githubUserId) && p.githubUserId === listed.githubUserId) ?? listed);
             const available = this.host.accounts.list().filter(a => a.state.status === 'connected' &&
                 !this.stoppedAccounts.has(a.id) && sameGitHubUser(person, a.state.account));
-            const accountId = available.find(a => a.id === this.confirmedAccounts.get(id))?.id ?? available[0]?.id;
-            if (!person || !accountId || this.participantStopped(id)) throw new PairError('representative');
+            const accountId = person && (available.find(a => a.id === this.confirmedAccounts.get(person.id))?.id ?? available[0]?.id);
+            if (!person || !accountId || this.participantStopped(person.id)) throw new PairError('representative');
             const checkSelection = async () => {
                 if (this.stoppedAccounts.has(accountId)) throw new PairError('representative');
                 const current = await this.current();
@@ -340,7 +350,7 @@ export class PairController {
                     current.remote !== workspace.remote) throw new PairError('changed');
             };
             await checkSelection();
-            await this.append({kind: 'representative', participant: id, identity: person});
+            await this.append({kind: 'representative', participant: person.id, identity: person});
             const getSession = this.host.accounts.bind(accountId);
             return await execute(async (remote, write, review) => {
                 await checkSelection();

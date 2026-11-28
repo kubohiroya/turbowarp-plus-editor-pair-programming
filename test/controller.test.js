@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {PairController,roles,createPairConnectionSettings} from '../dist/index.js';
+import {PairController,roles,createPairConnectionSettings,createSession,appendEvent} from '../dist/index.js';
 const people=[{id:'a',githubUserId:1,login:'alice',name:'Alice',email:'alice@example.test'},
     {id:'b',githubUserId:2,login:'bob',name:'Bob',email:'bob@example.test'}];
 function fixture(){
@@ -229,4 +229,39 @@ test('cancelling an added account stops that pending connection and preserves th
     const settings=createPairConnectionSettings({getView:()=>({mode:'desktop',state:{status:'disconnected'}}),getSession:async()=>null,disconnect:async()=>{}},()=>f.controller,accounts);
     await settings.connect('https://github.com/owner/another');await settings.disconnect();
     assert.deepEqual(disconnected,['pending']);assert.equal(f.controller.selectedAccount().id,'b');
+});
+
+test('after pair work ends, a push of commits made alone uses the solo path; recorded pair work still asks for a representative',async()=>{
+    const f=fixture();await f.start();f.advance(5000);
+    const shared=await f.controller.prepareCommit('Together',async()=> 'a');
+    await f.controller.recordCommit('b'.repeat(40),shared.collaboration);
+    await f.controller.command('end');
+    assert.equal(await f.controller.pushNeedsPair(['c'.repeat(40)]),false);
+    assert.equal(await f.controller.pushNeedsPair(['b'.repeat(40),'c'.repeat(40)]),true);
+    assert.equal(await f.controller.runSoloPush(async get=>(await get('https://github.com/owner/repo',true)).account.id),1);
+    const g=fixture();assert.equal(await g.controller.pushNeedsPair([]),false);await g.start();assert.equal(await g.controller.pushNeedsPair([]),true);
+});
+
+test('a verified person listed from another session represents as this session\'s participant without duplicating it',async()=>{
+    const aliases=people.map(p=>({...p,id:'github-user:'+p.githubUserId}));
+    const point={branch:'main',head:'a'.repeat(40)};
+    let earlier=createSession({id:'earlier',workspaceId:'workspace',participants:aliases,driver:aliases[1].id,navigator:aliases[0].id,preferredRole:'driver',point,at:10});
+    earlier=appendEvent(earlier,{kind:'checkpoint',point},500);
+    earlier=appendEvent(earlier,{kind:'commit',oid:'d'.repeat(40),range:{sessionId:'earlier',from:0,to:1},representative:aliases[1].id},500);
+    const f=fixture();f.records.set('earlier',earlier);await f.start();
+    await f.controller.runPush(['d'.repeat(40)],async(_s,_r,summary)=>summary.totals.find(t=>t.participant.githubUserId===2).participant.id,
+        async get=>get('https://github.com/owner/repo',true));
+    assert.equal(f.controller.session.participants.length,2);assert.equal(roles(f.controller.session).representative,'b');
+    assert.equal(f.requests.at(-1).id,'b');
+});
+
+test('connecting a non-participant during pair work succeeds without changing the representative',async()=>{
+    const f=fixture();await f.start();await f.controller.selectRepresentative('a');
+    let views=f.host.accounts.list();
+    const accounts=f.host.accounts={...f.host.accounts,list:()=>views,
+        async begin(){const view={id:'carol',state:{status:'connected',account:{id:3,login:'carol'}}};views=[...views,view];return view;}};
+    const settings=createPairConnectionSettings({getView:()=>({mode:'desktop',state:{status:'disconnected'}}),getSession:async()=>null,disconnect:async()=>{}},()=>f.controller,accounts);
+    await settings.connect('https://github.com/owner/repo');
+    assert.equal(roles(f.controller.session).representative,'a');assert.equal(settings.getView().state.account.id,1);
+    await settings.connect('https://github.com/owner/repo');
 });

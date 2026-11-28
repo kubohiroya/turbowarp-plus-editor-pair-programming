@@ -126,6 +126,8 @@ export function createPairProgrammingIntegration(options: PairIntegrationOptions
             await requireRoot(root); await restore();
             if (!controller.session) return controller.runSoloPush(execute);
             const oids = await options.outgoing(root);
+            // After pair work ends, commits made alone are pushed by the selected account, as they were committed.
+            if (!await controller.pushNeedsPair(oids)) return controller.runSoloPush(execute);
             return controller.runPush(oids, (session, ranges, summary) =>
                 confirmRepresentative(document, controller, locale, session, ranges, 'push', undefined, summary), execute);
         },

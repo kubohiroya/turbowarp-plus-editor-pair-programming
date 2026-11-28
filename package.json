@@ -1,6 +1,6 @@
 {
   "name": "@kubohiroya/turbowarp-plus-editor-pair-programming",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Pair programming roles, shared commit attribution and retrospective timeline for TurboWarp Plus Editor",
   "type": "module",
   "license": "MPL-2.0",
