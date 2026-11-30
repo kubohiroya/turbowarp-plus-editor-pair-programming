@@ -2,7 +2,7 @@
 import {PairController, type AccountConnections, type CommitAttribution, type ProxySession} from './controller.js';
 import {nextWorkStart, PairError, roles, type GitPoint, type WorkRange} from './model.js';
 import {createIndexedDbStore} from './store.js';
-import {confirmRepresentative, labelsFor, openPairPanel, registerPairController} from './ui.js';
+import {confirmRepresentative, dialogButton, labelsFor, openPairPanel, pairDialog, registerPairController} from './ui.js';
 
 export interface PairIntegrationOptions {
     vm: object; document: Document; locale: string; accounts: AccountConnections;
@@ -16,18 +16,16 @@ export interface PairIntegrationOptions {
     getSession(remote: string, write: boolean, review?: boolean): Promise<ProxySession | null>;
 }
 async function askMessage(document: Document, locale: string): Promise<string | null> {
-    const l = labelsFor(locale), dialog = document.createElement('dialog'); dialog.className = 'tw-pair-dialog';
-    const label = document.createElement('label'); label.textContent = l.confirmCommit;
-    const input = document.createElement('textarea'); input.maxLength = 64000; label.append(input);
-    const accept = document.createElement('button'); accept.textContent = l.confirm; accept.disabled = true;
-    const cancel = document.createElement('button'); cancel.textContent = l.cancel;
-    input.oninput = () => {accept.disabled = !input.value.trim();};
+    const l = labelsFor(locale), frame = pairDialog(document, locale, l.confirmCommit);
+    const label = document.createElement('label'); label.textContent = l.commitMessage;
+    const input = document.createElement('textarea'); input.maxLength = 64000; input.setAttribute('aria-label', l.commitMessage); label.append(input);
     return new Promise(resolve => {
-        let done = false;
-        const finish = (value: string | null) => {if (done) return; done = true; dialog.close(); dialog.remove(); resolve(value);};
-        accept.onclick = () => finish(input.value.trim()); cancel.onclick = () => finish(null);
-        dialog.addEventListener('cancel', () => finish(null)); dialog.addEventListener('close', () => finish(null));
-        dialog.append(label, accept, cancel); document.body.append(dialog); dialog.showModal(); input.focus();
+        const finish = (value: string | null) => {resolve(value); frame.close();};
+        const accept = dialogButton(document, l.confirm, 'confirm', () => finish(input.value.trim()), true);
+        const cancel = dialogButton(document, l.cancel, 'cancel', () => finish(null));
+        input.oninput = () => {accept.disabled = !input.value.trim();};
+        frame.dialog.addEventListener('close', () => {frame.dialog.remove(); resolve(null);}, {once: true});
+        frame.body.append(label); frame.actions(cancel, accept); frame.showModal(); input.focus();
     });
 }
 /** Host wiring supplies Git and folder operations; role, identity and retrospective behavior remain here. */

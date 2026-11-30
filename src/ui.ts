@@ -2,6 +2,7 @@
 import {composeCommit, roleTotals, roles, sameGitHubUser, isGitHubUserId, suggestRepresentative, suggestFromTotals, type PushWork, type HandoffMethod, type PairSession,
     type Participant, type WorkRange} from './model.js';
 import {PairController, type AccountView, type CommitChoice} from './controller.js';
+import {createPlusDialog, type PlusDialogSize} from '@kubohiroya/turbowarp-plus-editor-windows';
 
 const en = {
     accountTitle: 'Accounts and pair programming', accountMenu: 'Accounts and pair programming', chooseAccount: 'Use this account',
@@ -51,7 +52,7 @@ const en = {
     identityLinked: 'GitHub account verified', githubId: 'GitHub user ID',
     resumePrompt: 'Paused while you were away. Resume pair work?', resumeNow: 'Resume', dismissResume: 'Stay paused',
     unavailableHelp: 'Open a Git project folder to swap roles, make shared commits and review the timeline.',
-    openFolder: 'Open project folder'
+    openFolder: 'Open project folder', commitMessage: 'Commit message'
 };
 const ja: typeof en = {
     accountTitle: 'アカウント・ペアプロ', accountMenu: 'アカウント・ペアプロ', chooseAccount: 'このアカウントを使う',
@@ -101,7 +102,7 @@ const ja: typeof en = {
     identityLinked: 'GitHubアカウントの本人確認', githubId: 'GitHubユーザーID',
     resumePrompt: '休憩中です。ペア作業を再開しますか？', resumeNow: '再開', dismissResume: '休憩を続ける',
     unavailableHelp: 'Git管理された作品フォルダーを開くと、役割交代・共同コミット・振り返りを使えます。',
-    openFolder: '作品フォルダーを開く'
+    openFolder: '作品フォルダーを開く', commitMessage: 'コミットメッセージ'
 };
 export const labelsFor = (locale: string) => locale.startsWith('ja') ? ja : en;
 function node<K extends keyof HTMLElementTagNameMap>(document: Document, tag: K, text?: string) {
@@ -114,16 +115,25 @@ function button(document: Document, text: string, action: () => void, disabled =
     const result = node(document, 'button', text); result.type = 'button'; result.disabled = disabled;
     result.addEventListener('click', action); return result;
 }
-function closeButton(document: Document, label: string, action: () => void) {
-    const result = button(document, '', action); result.className = 'tw-pair-close';
-    result.setAttribute('aria-label', label); result.title = label;
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('viewBox', '0 0 16 16'); svg.setAttribute('width', '18'); svg.setAttribute('height', '18');
-    svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', 'M4 4l8 8M12 4l-8 8'); path.setAttribute('stroke', 'currentColor'); path.setAttribute('stroke-width', '1.6');
-    path.setAttribute('stroke-linecap', 'round'); path.setAttribute('fill', 'none');
-    svg.append(path); result.append(svg); return result;
+/** Every pair dialog uses the shared Plus Editor frame: the round × in the header is its only close control. */
+export function pairDialog(document: Document, locale: string, title: string, size: PlusDialogSize = 'medium') {
+    return createPlusDialog(document, {title, closeLabel: labelsFor(locale).close, size, className: 'tw-pair-dialog'});
+}
+export function dialogButton(document: Document, text: string, kind: 'cancel' | 'confirm' | 'delete', action: () => void, disabled = false) {
+    const result = button(document, text, action, disabled); result.dataset.dialogAction = kind; return result;
+}
+/** A yes/no question in the shared frame: cancel on the left, the action on the right; ×, Esc and cancel all answer no. */
+function ask(document: Document, locale: string, title: string, confirmLabel: string, ...content: Node[]) {
+    const l = labelsFor(locale), frame = pairDialog(document, locale, title, 'small');
+    frame.body.append(...content);
+    return new Promise<boolean>(resolve => {
+        // Answer on the click itself; the close event arrives a task later.
+        const finish = (value: boolean) => {resolve(value); frame.close();};
+        frame.dialog.addEventListener('close', () => {frame.dialog.remove(); resolve(false);}, {once: true});
+        const cancel = dialogButton(document, l.cancel, 'cancel', () => finish(false));
+        frame.actions(cancel, dialogButton(document, confirmLabel, 'confirm', () => finish(true)));
+        frame.showModal(); cancel.focus();
+    });
 }
 function field(document: Document, text: string, input: HTMLElement) {
     input.setAttribute('aria-label', text);
@@ -165,25 +175,15 @@ function personField(document: Document, text: string, input: HTMLSelectElement,
 }
 
 async function confirmSignOut(document: Document, controller: PairController, locale: string, id?: string) {
-    const l = labelsFor(locale), dialog = node(document, 'dialog'); dialog.className = 'tw-pair-dialog';
-    dialog.setAttribute('aria-label', l.confirmSignOut);
-    dialog.append(node(document, 'h2', id === undefined ? l.signOutAll : l.disconnect),
-        node(document, 'p', l.signOutExplain), node(document, 'p', l.signOutScope));
+    const l = labelsFor(locale);
     const list = node(document, 'ul');
     for (const account of controller.host.accounts.list().filter(a => id === undefined || a.id === id)) {
         if (account.signOut && !account.signOut.retryable) continue;
         const actor = account.state.account ?? account.signOut?.account;
         const item = node(document, 'li'); item.append(actor ? personView(document, actor) : node(document, 'span', l.pending)); list.append(item);
     }
-    dialog.append(list);
-    const accepted = await new Promise<boolean>(resolve => {
-        let done = false;
-        const finish = (value: boolean) => {if (done) return; done = true; dialog.close(); dialog.remove(); resolve(value);};
-        dialog.append(button(document, l.cancel, () => finish(false)),
-            button(document, id === undefined ? l.signOutAll : l.disconnect, () => finish(true)));
-        dialog.addEventListener('cancel', () => finish(false)); dialog.addEventListener('close', () => finish(false));
-        document.body.append(dialog); dialog.showModal();
-    });
+    const accepted = await ask(document, locale, l.confirmSignOut, id === undefined ? l.signOutAll : l.disconnect,
+        node(document, 'p', l.signOutExplain), node(document, 'p', l.signOutScope), list);
     if (accepted) await controller.signOut(id);
 }
 
@@ -191,16 +191,9 @@ async function confirmParticipantLink(document: Document, controller: PairContro
     const l = labelsFor(locale), person = controller.session?.participants.find(p => p.id === participantId),
         account = controller.host.accounts.list().find(a => a.id === accountId)?.state.account;
     if (!person || !isGitHubUserId(account?.id)) return;
-    const dialog = node(document, 'dialog'); dialog.className = 'tw-pair-dialog'; dialog.setAttribute('aria-label', l.linkAccount);
-    dialog.append(node(document, 'h2', l.linkAccount), node(document, 'p', l.confirmLegacy), personView(document, person),
+    const accepted = await ask(document, locale, l.linkAccount, l.confirm,
+        node(document, 'p', l.confirmLegacy), personView(document, person),
         node(document, 'p', '↓'), personView(document, account), node(document, 'p', `${l.githubId}: ${account.id}`));
-    const accepted = await new Promise<boolean>(resolve => {
-        let done = false;
-        const finish = (value: boolean) => {if (done) return; done = true; dialog.close(); dialog.remove(); resolve(value);};
-        dialog.append(button(document, l.cancel, () => finish(false)), button(document, l.confirm, () => finish(true)));
-        dialog.addEventListener('cancel', () => finish(false)); dialog.addEventListener('close', () => finish(false));
-        document.body.append(dialog); dialog.showModal();
-    });
     if (accepted) await controller.linkParticipant(participantId, accountId);
 }
 
@@ -210,8 +203,7 @@ export function confirmRepresentative(document: Document, controller: PairContro
     session: PairSession, ranges: WorkRange[], kind: 'push', message?: undefined, summary?: PushWork): Promise<string | null>;
 export function confirmRepresentative(document: Document, controller: PairController, locale: string,
     session: PairSession, ranges: WorkRange[], kind: 'commit' | 'push', message?: string, summary?: PushWork): Promise<CommitChoice> {
-    const l = labelsFor(locale), dialog = node(document, 'dialog'); dialog.className = 'tw-pair-dialog';
-    dialog.setAttribute('aria-label', kind === 'commit' ? l.confirmCommit : l.confirmPush);
+    const l = labelsFor(locale), frame = pairDialog(document, locale, kind === 'commit' ? l.confirmCommit : l.confirmPush), dialog = frame.body;
     const state = roles(session), totals = summary?.totals ?? roleTotals(session, ranges);
     const previous = session.participants.find(p => p.id === state.representative);
     const suggested = summary ? suggestFromTotals(totals, session.preferredRole,
@@ -223,7 +215,7 @@ export function confirmRepresentative(document: Document, controller: PairContro
     const suggestedId = people.find(p => p.id === suggested.participant || isGitHubUserId(candidate?.githubUserId) && p.githubUserId === candidate.githubUserId)?.id;
     const chooser = select(document, [{value: '', label: l.representative}, ...people.map(p =>
         ({value: p.id, label: `${p.name} (@${p.login})`}))], state.representative ?? suggestedId ?? '');
-    dialog.append(node(document, 'h2', kind === 'commit' ? l.confirmCommit : l.confirmPush), personField(document, l.representative, chooser, people));
+    dialog.append(personField(document, l.representative, chooser, people));
     dialog.append(node(document, 'p', state.representative ? l.keep : suggested.participant ?
         `${l.reason}: ${suggested.role === 'driver' ? l.driver : l.navigator} ${Math.round(suggested.fraction * 100)}%` : l.unknown));
     dialog.append(node(document, 'h3', l.participants));
@@ -252,7 +244,7 @@ export function confirmRepresentative(document: Document, controller: PairContro
         }
     };
     let finish: (choice: CommitChoice) => void;
-    const accept = button(document, l.confirm, () => finish(kind === 'commit' ?
+    const accept = dialogButton(document, l.confirm, 'confirm', () => finish(kind === 'commit' ?
         {representative: chooser.value, range: selectedRange} : chooser.value), !chooser.value);
     chooser.onchange = update;
     if (kind === 'commit') {
@@ -263,29 +255,26 @@ export function confirmRepresentative(document: Document, controller: PairContro
         range.onchange = () => {selectedRange = {...ranges[0], from: Number(range.value)}; update();};
         dialog.append(field(document, l.back, range), preview);
     } else dialog.append(node(document, 'p', l.pushAuth));
+    // Opening the account panel is a move to another screen, so it sits in the body rather than the action row.
+    dialog.append(button(document, l.accounts, () => {void openPairPanel(document, controller, locale, undefined, true);}));
     update();
     const result = new Promise<CommitChoice>(resolve => {
         let settled = false;
-        finish = id => {if (settled) return; settled = true; dialog.close(); dialog.remove(); resolve(id);};
-        dialog.addEventListener('cancel', () => finish(null));
-        dialog.addEventListener('close', () => finish(null));
+        finish = id => {if (settled) return; settled = true; frame.close(); frame.dialog.remove(); resolve(id);};
+        frame.dialog.addEventListener('close', () => finish(null));
     });
     const stop = controller.subscribe(() => {
         if (chooser.value && controller.participantStopped(chooser.value)) finish(null); else update();
     });
     const stopAccounts = controller.host.accounts.subscribe?.(update);
-    dialog.addEventListener('close', () => {stop(); stopAccounts?.();}, {once: true});
-    dialog.append(accept, button(document, l.cancel, () => finish(null)),
-        button(document, l.accounts, () => {void openPairPanel(document, controller, locale, undefined, true);}));
-    document.body.append(dialog); dialog.showModal(); return result;
+    frame.dialog.addEventListener('close', () => {stop(); stopAccounts?.();}, {once: true});
+    frame.actions(dialogButton(document, l.cancel, 'cancel', () => finish(null)), accept);
+    frame.showModal(); return result;
 }
 
 export async function openPairPanel(document: Document, controller: PairController, locale = 'en', commitOid?: string, showAccounts = false, addAccount = false, returnFocus?: HTMLElement, showTimeline = false) {
-    const l = labelsFor(locale), dialog = node(document, 'dialog'); dialog.className = 'tw-pair-dialog';
-    dialog.setAttribute('aria-label', l.accountTitle);
-    const header = node(document, 'header'); header.append(node(document, 'h2', l.accountTitle), closeButton(document, l.close, () => dialog.close()));
+    const l = labelsFor(locale), frame = pairDialog(document, locale, l.accountTitle, 'large'), dialog = frame.dialog;
     const content = node(document, 'div'), error = node(document, 'p'); error.setAttribute('role', 'alert');
-    dialog.append(header, error, content);
     const identities = new Map<string, {name: string; email: string}>();
     let tab: 'accounts' | 'pair' | 'timeline' = showAccounts ? 'accounts' : showTimeline || commitOid ? 'timeline' : 'pair';
     let remote = '', mode = controller.host.accounts.modes[0], authMethod = 'github-app', remember = false, credentialLogin = '';
@@ -295,7 +284,8 @@ export async function openPairPanel(document: Document, controller: PairControll
     const accountTab = button(document, l.accountTab, () => {tab = 'accounts'; viewedSession = null; render();});
     const pairTab = button(document, l.pairTab, () => {tab = 'pair'; render();});
     const timelineTab = button(document, l.timeline, () => {tab = 'timeline'; render();});
-    nav.append(accountTab, pairTab, timelineTab); header.after(nav);
+    // The tabs are navigation inside the body, directly under the header bar.
+    nav.append(accountTab, pairTab, timelineTab); frame.body.append(nav, error, content);
     const loadMethods = async () => {
         methods = mode === 'desktop' ? await controller.host.accounts.getDesktopAuthMethods?.(remote || undefined) ?? ['github-app'] : ['github-app'];
         if (!methods.includes(authMethod)) authMethod = methods[0] ?? '';
@@ -569,7 +559,7 @@ export async function openPairPanel(document: Document, controller: PairControll
     const unsubscribe = controller.subscribe(render);
     const stopAccounts = controller.host.accounts.subscribe?.(render);
     dialog.addEventListener('close', () => {unsubscribe(); stopAccounts?.(); dialog.remove(); returnFocus?.focus();}, {once: true});
-    document.body.append(dialog); dialog.showModal();
+    frame.showModal();
     try {
         await controller.host.onOpen?.(); if (await controller.host.workspace()) await controller.open(); accountsOpen = showAccounts || !controller.session;
         const workspace = await controller.host.workspace();
@@ -595,16 +585,14 @@ export function registerPairController(vm: object, controller: PairController) {
 }
 export const pairControllerFor = (vm: object) => controllers.get(vm);
 function openUnavailable(document: Document, locale: string, openFolder: (() => void) | undefined, returnFocus: HTMLElement) {
-    const l = labelsFor(locale), dialog = node(document, 'dialog'); dialog.className = 'tw-pair-dialog tw-pair-unavailable';
-    dialog.setAttribute('aria-label', l.title);
-    const close = () => {dialog.close();};
-    dialog.addEventListener('close', () => {dialog.remove(); if (returnFocus.isConnected) returnFocus.focus();}, {once: true});
-    const header = node(document, 'header'); header.append(node(document, 'h2', l.title), closeButton(document, l.close, close));
-    dialog.append(header, node(document, 'p', l.unavailableHelp));
-    const choose = openFolder ? button(document, l.openFolder, () => {close(); openFolder();}) : undefined;
-    if (choose) dialog.append(choose);
-    document.body.append(dialog); dialog.showModal();
-    (choose ?? dialog.querySelector<HTMLButtonElement>('button'))?.focus();
+    const l = labelsFor(locale), frame = pairDialog(document, locale, l.title, 'small');
+    frame.dialog.classList.add('tw-pair-unavailable');
+    frame.dialog.addEventListener('close', () => {frame.dialog.remove(); if (returnFocus.isConnected) returnFocus.focus();}, {once: true});
+    frame.body.append(node(document, 'p', l.unavailableHelp));
+    // Choosing a folder leads to another screen, so it stays in the body; the × closes the guidance.
+    const choose = openFolder && button(document, l.openFolder, () => {frame.close(); openFolder();});
+    if (choose) frame.body.append(choose);
+    frame.showModal(); choose?.focus();
 }
 export interface PairProgrammingControlOptions {
     /** Opens the host's project folder chooser; shown in the guidance while no Git project folder is open. */

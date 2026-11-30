@@ -1,23 +1,15 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {createServer} from 'node:http';
-import {readFile} from 'node:fs/promises';
 import {chromium} from '@playwright/test';
+import {head, serve} from './server.js';
 
 test('sign-out stays usable during push, shows pending/retry states, clears the representative and retains the timeline',async t=>{
-    const server=createServer(async(req,res)=>{
-        try{
-            if(req.url==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/src/styles.css">');return;}
-            if(!/^\/(?:dist\/[a-z-]+\.js|src\/styles\.css)$/u.test(req.url))throw Error('path');
-            res.setHeader('content-type',req.url.endsWith('.css')?'text/css':'text/javascript');res.end(await readFile(new URL('..'+req.url,import.meta.url)));
-        }catch{res.statusCode=404;res.end();}
-    });
-    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));
+    const origin=await serve(t,`<!doctype html>${head}`);
     const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
     const page=await browser.newPage({viewport:{width:1100,height:1200}}),errors=[];page.on('pageerror',error=>errors.push(error.message));
     await page.route('https://avatars.githubusercontent.com/**',route=>route.fulfill({contentType:'image/svg+xml',
         headers:{'access-control-allow-origin':'*'},body:'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="12" fill="#7656b5"/></svg>'}));
-    await page.goto(`http://127.0.0.1:${server.address().port}`);
+    await page.goto(origin);
     await page.evaluate(async()=>{
         const api=window.api=await import('/dist/index.js'),root=await navigator.storage.getDirectory(),store=api.createIndexedDbStore(indexedDB);
         const workspaceId=await store.workspace(root);
