@@ -38,6 +38,8 @@ test('headless pair UI records swaps, preserves shared attribution, hands push t
     assert.match(await panel.getByLabel('ドライバー',{exact:true}).locator('..').locator('img').getAttribute('src'),/\/u\/2\?s=64$/);
     assert.equal(await panel.locator('.tw-pair-timeline').count(),0);
     await panel.getByRole('button',{name:'タイムライン',exact:true}).click();
+    const look=name=>panel.locator('nav').getByRole('button',{name,exact:true}).evaluate(b=>{const s=getComputedStyle(b);return [s.fontWeight,s.boxShadow].join(' ');});
+    assert.notEqual(await look('タイムライン'),await look('ペアプロ'),'the selected panel button looks different from the others');
     assert.equal(await panel.locator('table .tw-pair-avatar').count(),2);
     assert.equal(await panel.locator('.tw-pair-timeline li').last().locator('.tw-pair-avatar').count(),2);
     assert.equal(await panel.getByRole('button',{name:'役割を交代',exact:true}).count(),0);
