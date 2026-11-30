@@ -114,6 +114,17 @@ function button(document: Document, text: string, action: () => void, disabled =
     const result = node(document, 'button', text); result.type = 'button'; result.disabled = disabled;
     result.addEventListener('click', action); return result;
 }
+function closeButton(document: Document, label: string, action: () => void) {
+    const result = button(document, '', action); result.className = 'tw-pair-close';
+    result.setAttribute('aria-label', label); result.title = label;
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16'); svg.setAttribute('width', '18'); svg.setAttribute('height', '18');
+    svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'M4 4l8 8M12 4l-8 8'); path.setAttribute('stroke', 'currentColor'); path.setAttribute('stroke-width', '1.6');
+    path.setAttribute('stroke-linecap', 'round'); path.setAttribute('fill', 'none');
+    svg.append(path); result.append(svg); return result;
+}
 function field(document: Document, text: string, input: HTMLElement) {
     input.setAttribute('aria-label', text);
     const label = node(document, 'label', text); label.append(input); return label;
@@ -272,7 +283,7 @@ export function confirmRepresentative(document: Document, controller: PairContro
 export async function openPairPanel(document: Document, controller: PairController, locale = 'en', commitOid?: string, showAccounts = false, addAccount = false, returnFocus?: HTMLElement, showTimeline = false) {
     const l = labelsFor(locale), dialog = node(document, 'dialog'); dialog.className = 'tw-pair-dialog';
     dialog.setAttribute('aria-label', l.accountTitle);
-    const header = node(document, 'header'); header.append(node(document, 'h2', l.accountTitle), button(document, l.close, () => dialog.close()));
+    const header = node(document, 'header'); header.append(node(document, 'h2', l.accountTitle), closeButton(document, l.close, () => dialog.close()));
     const content = node(document, 'div'), error = node(document, 'p'); error.setAttribute('role', 'alert');
     dialog.append(header, error, content);
     const identities = new Map<string, {name: string; email: string}>();
@@ -583,11 +594,12 @@ function openUnavailable(document: Document, locale: string, openFolder: (() => 
     dialog.setAttribute('aria-label', l.title);
     const close = () => {dialog.close();};
     dialog.addEventListener('close', () => {dialog.remove(); if (returnFocus.isConnected) returnFocus.focus();}, {once: true});
-    dialog.append(node(document, 'h2', l.title), node(document, 'p', l.unavailableHelp));
-    if (openFolder) dialog.append(button(document, l.openFolder, () => {close(); openFolder();}));
-    dialog.append(button(document, l.close, close));
+    const header = node(document, 'header'); header.append(node(document, 'h2', l.title), closeButton(document, l.close, close));
+    dialog.append(header, node(document, 'p', l.unavailableHelp));
+    const choose = openFolder ? button(document, l.openFolder, () => {close(); openFolder();}) : undefined;
+    if (choose) dialog.append(choose);
     document.body.append(dialog); dialog.showModal();
-    dialog.querySelector<HTMLButtonElement>('button')?.focus();
+    (choose ?? dialog.querySelector<HTMLButtonElement>('button'))?.focus();
 }
 export interface PairProgrammingControlOptions {
     /** Opens the host's project folder chooser; shown in the guidance while no Git project folder is open. */
