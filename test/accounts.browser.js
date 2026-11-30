@@ -1,22 +1,14 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {createServer} from 'node:http';
-import {readFile} from 'node:fs/promises';
 import {chromium} from '@playwright/test';
+import {head, serve} from './server.js';
 
 test('header account menu shares identity, keeps roles, supports keyboard and account addition, and clears on sign-out', async t => {
-    const server=createServer(async(req,res)=>{
-        try {
-            if(req.url==='/') {res.setHeader('content-type','text/html');res.end('<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/src/styles.css"><header style="display:flex;justify-content:space-between"><div id="pair"></div><div id="account"></div></header>');return;}
-            if(!/^\/(?:dist\/[a-z-]+\.js|src\/styles\.css)$/u.test(req.url))throw Error('path');
-            res.setHeader('content-type',req.url.endsWith('.css')?'text/css':'text/javascript');res.end(await readFile(new URL('..'+req.url,import.meta.url)));
-        } catch {res.statusCode=404;res.end();}
-    });
-    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));
+    const origin=await serve(t,`<!doctype html>${head}<header style="display:flex;justify-content:space-between"><div id="pair"></div><div id="account"></div></header>`);
     const browser=await chromium.launch({headless:true});t.after(()=>browser.close());const page=await browser.newPage();
     const errors=[];page.on('pageerror',error=>errors.push(error.message));
     await page.route('https://avatars.githubusercontent.com/**',route=>route.fulfill({contentType:'image/svg+xml',headers:{'access-control-allow-origin':'*'},body:'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="12" fill="blue"/></svg>'}));
-    await page.goto(`http://127.0.0.1:${server.address().port}`);
+    await page.goto(origin);
     await page.evaluate(async()=>{
         const api=window.api=await import('/dist/index.js'),vm=window.vm={},root=await navigator.storage.getDirectory(),store=api.createIndexedDbStore(indexedDB),id=await store.workspace(root);
         const people=window.people=[{id:'a',githubUserId:1,login:'alice',name:'Alice',email:'a@example.test'},{id:'b',githubUserId:2,login:'bob',name:'Bob',email:'b@example.test'}];

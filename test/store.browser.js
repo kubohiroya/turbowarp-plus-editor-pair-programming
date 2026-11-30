@@ -1,21 +1,13 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {createServer} from 'node:http';
-import {readFile} from 'node:fs/promises';
 import {chromium} from '@playwright/test';
+import {head, serve} from './server.js';
 
 test('an unreadable stored session is skipped and kept while the readable ones still load',async t=>{
-    const server=createServer(async(req,res)=>{
-        try{
-            if(req.url==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta charset="utf-8">');return;}
-            if(!/^\/dist\/[a-z-]+\.js$/u.test(req.url))throw Error('path');
-            res.setHeader('content-type','text/javascript');res.end(await readFile(new URL('..'+req.url,import.meta.url)));
-        }catch{res.statusCode=404;res.end();}
-    });
-    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));
+    const origin=await serve(t,`<!doctype html>${head}`);
     const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
     const page=await browser.newPage();
-    await page.goto(`http://127.0.0.1:${server.address().port}`);
+    await page.goto(origin);
     const result=await page.evaluate(async()=>{
         const api=await import('/dist/index.js'),store=api.createIndexedDbStore(indexedDB);
         const people=[{id:'a',githubUserId:1,login:'alice',name:'Alice',email:'a@example.test'},{id:'b',githubUserId:2,login:'bob',name:'Bob',email:'b@example.test'}];
