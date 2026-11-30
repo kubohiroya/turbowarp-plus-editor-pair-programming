@@ -57,7 +57,7 @@ test('sign-out stays usable during push, shows pending/retry states, clears the 
     await confirmation.getByRole('button',{name:'全員をサインアウト',exact:true}).click();await page.evaluate(()=>window.finishDisconnect(true));
     await page.waitForFunction(()=>window.views.every(v=>v.signOut?.session==='revoked'));
     assert.equal(await page.evaluate(()=>window.controller.session.participants.length),2);
-    await panel.getByRole('button',{name:'ペアプロ設定',exact:true}).click();
+    await panel.getByRole('button',{name:'タイムライン',exact:true}).click();
     assert.equal(await panel.getByText('サインアウトに伴う代表者の解除',{exact:true}).count(),1);
     await panel.getByRole('button',{name:'閉じる',exact:true}).click();
     await page.evaluate(async()=>{
@@ -77,7 +77,7 @@ test('sign-out stays usable during push, shows pending/retry states, clears the 
     await link.getByRole('button',{name:'確定',exact:true}).click();
     await page.waitForFunction(()=>window.controller.session.participants[0].githubUserId===1);
     assert.equal(await page.evaluate(()=>window.controller.session.participants[0].id),'legacy-a');
-    await panel.getByRole('button',{name:'ペアプロ設定',exact:true}).click();
+    await panel.getByRole('button',{name:'タイムライン',exact:true}).click();
     assert.equal(await panel.getByText('GitHubアカウントの本人確認',{exact:true}).count(),1);
     assert.equal(await panel.locator('table img').getAttribute('src'),'https://avatars.githubusercontent.com/u/1?s=64');
     assert.deepEqual(errors,[]);

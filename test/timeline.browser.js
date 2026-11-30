@@ -37,21 +37,26 @@ test('headless pair UI records swaps, preserves shared attribution, hands push t
 
     await panel.getByLabel('本人が確認したコミット用メール').nth(0).fill('alice@example.test');
     await panel.getByLabel('本人が確認したコミット用メール').nth(1).fill('bob@example.test');
-    await panel.getByRole('button',{name:'ペアプロ設定',exact:true}).click();
+    await panel.getByRole('button',{name:'ペアプロ',exact:true}).click();
     await panel.getByRole('button',{name:'ペア作業を開始',exact:true}).click();
     await page.waitForFunction(()=>window.controller.session?.events.length===1);
     await page.evaluate(()=>{window.time+=40000;});
     await panel.getByRole('button',{name:'役割を交代',exact:true}).click();
     await page.waitForFunction(()=>window.controller.session.events.some(e=>e.kind==='swap'));
     assert.match(await panel.getByLabel('ドライバー',{exact:true}).locator('..').locator('img').getAttribute('src'),/\/u\/2\?s=64$/);
+    assert.equal(await panel.locator('.tw-pair-timeline').count(),0);
+    await panel.getByRole('button',{name:'タイムライン',exact:true}).click();
     assert.equal(await panel.locator('table .tw-pair-avatar').count(),2);
     assert.equal(await panel.locator('.tw-pair-timeline li').last().locator('.tw-pair-avatar').count(),2);
+    assert.equal(await panel.getByRole('button',{name:'役割を交代',exact:true}).count(),0);
+    await panel.getByRole('button',{name:'ペアプロ',exact:true}).click();
     await page.evaluate(()=>{window.time+=20000;});
     await panel.getByRole('button',{name:'休憩',exact:true}).click();
     await page.waitForFunction(()=>window.api.roles(window.controller.session).paused);
     await page.evaluate(()=>{window.time+=100000;});
     await panel.getByRole('button',{name:'再開',exact:true}).click();
     await page.waitForFunction(()=>!window.api.roles(window.controller.session).paused);
+    await panel.getByRole('button',{name:'タイムライン',exact:true}).click();
     await panel.getByLabel('振り返りメモ').fill('衝突判定の方法を相談 <img src=x onerror=alert(1)>');
     await panel.getByRole('button',{name:'メモを追加',exact:true}).click();
     await page.waitForFunction(()=>window.controller.session.events.some(e=>e.kind==='note'));
@@ -75,7 +80,7 @@ test('headless pair UI records swaps, preserves shared attribution, hands push t
     const result=await page.evaluate(async()=>{
         const s=await window.store.load(window.controller.session.id),totals=window.api.roleTotals(s);
         const next=new window.api.PairController(window.host);await next.open();window.restored=next;
-        await window.api.openPairPanel(document,next,'ja');return {s,totals,sent:window.sent,author:window.prepared.author};
+        await window.api.openPairPanel(document,next,'ja',undefined,false,false,undefined,true);return {s,totals,sent:window.sent,author:window.prepared.author};
     });
     assert.equal(result.sent[0].login,'bob');assert.equal(result.author.name,'alice');
     assert.equal(result.totals[0].driverMs,40000);assert.equal(result.totals[1].driverMs,20000);

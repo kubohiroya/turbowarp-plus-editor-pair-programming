@@ -4,11 +4,11 @@ import {composeCommit, roleTotals, roles, sameGitHubUser, isGitHubUserId, sugges
 import {PairController, type AccountView, type CommitChoice} from './controller.js';
 
 const en = {
-    accountTitle: 'Accounts and pair programming', accountMenu: 'Accounts and pair programming', chooseAccount: 'Use as representative',
-    accountHelp: 'The representative creates future commits and pushes. Changing it keeps roles and existing commits unchanged.',
-    pairTab: 'Pair settings', accountTab: 'Accounts', mode: 'Connection mode', remote: 'GitHub repository URL',
+    accountTitle: 'Accounts and pair programming', accountMenu: 'Accounts and pair programming', chooseAccount: 'Use this account',
+    accountHelp: 'The selected account creates future commits and pushes. During a pair session, it is the representative. Changing it keeps roles and existing commits unchanged.',
+    pairTab: 'Pair programming', commitAccount: 'Account for commits', inUse: 'In use', noAccount: 'Choose an account', manageAccounts: 'Manage accounts', accountTab: 'Accounts', mode: 'Connection mode', remote: 'GitHub repository URL',
     reviewPermission: 'Allow pull request reviews', authMethod: 'Authentication method', remember: 'Save this token on this device',
-    login: 'GitHub account name', noRepresentative: 'Select a representative', pairMemberOnly: 'Choose a participant of the current pair session.',
+    login: 'GitHub account name', pairMemberOnly: 'Choose a participant of the current pair session.',
     restoreDesktop: 'Restore saved Desktop connection',
     authApp: 'GitHub App', authPat: 'Personal access token', authHelper: 'Saved Git credentials', addHeading: 'Connect another account',
 
@@ -18,7 +18,7 @@ const en = {
     start: 'Start pair session', swap: 'Swap roles', pause: 'Pause', resume: 'Resume', end: 'End session', close: 'Close',
     continue: 'Continue with current changes', commit: 'Commit before switching', branch: 'Commit and switch branch',
     branchName: 'Existing branch to open', preference: 'Default representative', driverPriority: 'Prefer driver time',
-    navigatorPriority: 'Prefer navigator time', timeline: 'Timeline', note: 'Retrospective note', addNote: 'Add note',
+    navigatorPriority: 'Prefer navigator time', timeline: 'Timeline', noSession: 'Start a pair session to record its timeline here.', note: 'Retrospective note', addNote: 'Add note',
     export: 'Export timeline', confirmCommit: 'Confirm shared commit', confirmPush: 'Confirm representative for push',
     confirm: 'Confirm', cancel: 'Cancel', reason: 'Suggested from recorded role time', keep: 'Keeping the confirmed representative',
     unknown: 'No measured time or tied candidates: choose a representative.', unavailable: 'Open a Git project folder to start.',
@@ -54,11 +54,11 @@ const en = {
     openFolder: 'Open project folder'
 };
 const ja: typeof en = {
-    accountTitle: 'アカウント・ペアプロ', accountMenu: 'アカウント・ペアプロ', chooseAccount: '代表者にする',
-    accountHelp: '代表者は今後のコミット作成とプッシュを担当します。切り替えても役割と既存コミットは変わりません。',
-    pairTab: 'ペアプロ設定', accountTab: 'アカウント', mode: '接続方式', remote: 'GitHubリポジトリURL',
+    accountTitle: 'アカウント・ペアプロ', accountMenu: 'アカウント・ペアプロ', chooseAccount: 'このアカウントを使う',
+    accountHelp: '選んだアカウントで今後のコミットとプッシュを行います。ペア作業中は、このアカウントが代表者になります。切り替えても役割と既存コミットは変わりません。',
+    pairTab: 'ペアプロ', commitAccount: 'コミットに使うアカウント', inUse: '使用中', noAccount: 'アカウントを選択', manageAccounts: 'アカウントの管理', accountTab: 'アカウント', mode: '接続方式', remote: 'GitHubリポジトリURL',
     reviewPermission: 'プルリクエストのレビューを許可する', authMethod: '認証方式', remember: 'このトークンを端末に保存する',
-    login: 'GitHubアカウント名', noRepresentative: '代表者を選択', pairMemberOnly: '現在のペア作業の参加者から選択してください。',
+    login: 'GitHubアカウント名', pairMemberOnly: '現在のペア作業の参加者から選択してください。',
     restoreDesktop: '保存済みDesktop接続を復元',
     authApp: 'GitHub App', authPat: '個人アクセストークン', authHelper: '保存済みGit認証情報', addHeading: '別のアカウントを接続',
 
@@ -68,7 +68,7 @@ const ja: typeof en = {
     start: 'ペア作業を開始', swap: '役割を交代', pause: '休憩', resume: '再開', end: '作業を終了', close: '閉じる',
     continue: '変更をそのまま引き継ぐ', commit: '記録して交代', branch: '記録してブランチを交代',
     branchName: '切り替え先の既存ブランチ', preference: '代表者の既定候補', driverPriority: 'ドライバーの担当割合を優先',
-    navigatorPriority: 'ナビゲーターの担当割合を優先', timeline: 'タイムライン', note: '振り返りメモ', addNote: 'メモを追加',
+    navigatorPriority: 'ナビゲーターの担当割合を優先', timeline: 'タイムライン', noSession: 'ペア作業を始めると、ここに記録が表示されます。', note: '振り返りメモ', addNote: 'メモを追加',
     export: 'タイムラインを書き出す', confirmCommit: '共同コミットを確認', confirmPush: 'プッシュする代表者を確認',
     confirm: '確定', cancel: 'キャンセル', reason: '記録した担当時間からの候補', keep: '確定済みの代表者を維持',
     unknown: '担当時間が未記録か同率です。代表者を選んでください。', unavailable: 'Git管理された作品フォルダーを開いてください。',
@@ -287,14 +287,15 @@ export async function openPairPanel(document: Document, controller: PairControll
     const content = node(document, 'div'), error = node(document, 'p'); error.setAttribute('role', 'alert');
     dialog.append(header, error, content);
     const identities = new Map<string, {name: string; email: string}>();
-    let tab: 'accounts' | 'pair' = showAccounts ? 'accounts' : 'pair';
+    let tab: 'accounts' | 'pair' | 'timeline' = showAccounts ? 'accounts' : showTimeline || commitOid ? 'timeline' : 'pair';
     let remote = '', mode = controller.host.accounts.modes[0], authMethod = 'github-app', remember = false, credentialLogin = '';
     let write = false, review = false, methods: readonly string[] = ['github-app'];
     let addButton: HTMLButtonElement | undefined;
     const nav = node(document, 'nav'); nav.setAttribute('aria-label', l.accountTitle);
     const accountTab = button(document, l.accountTab, () => {tab = 'accounts'; viewedSession = null; render();});
     const pairTab = button(document, l.pairTab, () => {tab = 'pair'; render();});
-    nav.append(accountTab, pairTab); header.after(nav);
+    const timelineTab = button(document, l.timeline, () => {tab = 'timeline'; render();});
+    nav.append(accountTab, pairTab, timelineTab); header.after(nav);
     const loadMethods = async () => {
         methods = mode === 'desktop' ? await controller.host.accounts.getDesktopAuthMethods?.(remote || undefined) ?? ['github-app'] : ['github-app'];
         if (!methods.includes(authMethod)) authMethod = methods[0] ?? '';
@@ -358,7 +359,7 @@ export async function openPairPanel(document: Document, controller: PairControll
                     await controller.host.accounts.begin(workspace.remote, view.mode ?? undefined, true);
                 });
             }, controller.busy));
-            section.append(button(document, controller.selectedAccount()?.id === view.id ? '✓ ' + l.representative : l.chooseAccount,
+            section.append(button(document, controller.selectedAccount()?.id === view.id ? '✓ ' + l.inUse : l.chooseAccount,
                 () => {void run(() => controller.selectAccount(view.id));}, controller.busy || !controller.editable || !controller.canSelectAccount(view)));
             if (saved) section.append(button(document, l.check, () => {
                 void run(async () => {await controller.host.accounts.refresh(view.id); controller.bindParticipant(saved, view.id);});
@@ -385,7 +386,7 @@ export async function openPairPanel(document: Document, controller: PairControll
         const locked = controller.busy || !controller.editable || historical;
         const sessions = [controller.session, ...history].filter((s): s is PairSession => !!s)
             .filter((s, i, all) => all.findIndex(other => other.id === s.id) === i);
-        if (sessions.length && tab === 'pair') {
+        if (sessions.length && tab !== 'accounts') {
             const choice = select(document, sessions.map(s => ({value: s.id,
                 label: `${new Date(s.events[0].at).toLocaleString(locale)} · ${s.participants.map(p => p.name).join(' / ')}`})), session?.id);
             choice.onchange = () => {viewedSession = choice.value === controller.session?.id ? null : sessions.find(s => s.id === choice.value)!;
@@ -398,6 +399,7 @@ export async function openPairPanel(document: Document, controller: PairControll
             button(document, l.retryHistory, () => {void run(() => controller.retrySignOutHistory());}, controller.busy || !controller.editable));
         const accounts = controller.host.accounts.list();
         accountTab.setAttribute('aria-pressed', String(tab === 'accounts')); pairTab.setAttribute('aria-pressed', String(tab === 'pair'));
+        timelineTab.setAttribute('aria-pressed', String(tab === 'timeline'));
         if (tab === 'accounts') {
         content.append(node(document, 'p', l.accountHelp));
         if (controller.activePair) content.append(node(document, 'small', l.pairMemberOnly));
@@ -444,6 +446,7 @@ export async function openPairPanel(document: Document, controller: PairControll
         content.append(connections);
         return;
         }
+        if (tab === 'pair') {
         const preference = select(document, [{value: 'driver', label: l.driverPriority}, {value: 'navigator', label: l.navigatorPriority}],
             session?.preferredRole ?? 'driver');
         preference.disabled = locked;
@@ -467,12 +470,14 @@ export async function openPairPanel(document: Document, controller: PairControll
                 accountsOpen = false;
             });}, locked || connected.length < 2 || connected.some(a => !identities.get(a.id)?.email)));
         }
-        if (!session) return;
+        }
+        if (!session) {if (tab === 'timeline') content.append(node(document, 'p', l.noSession)); return;}
         const person = (id: string) => {
             const participant = session.participants.find(p => p.id === id);
             return participant ? personView(document, participant) : node(document, 'span', id);
         };
         const totals = roleTotals(session, selectedRange ? [selectedRange] : undefined, controller.now());
+        if (tab === 'pair') {
         const currentRoles = node(document, 'p');
         currentRoles.append(document.createTextNode(`${l.driver}: `), person(state!.driver),
             document.createTextNode(` / ${l.navigator}: `), person(state!.navigator)); content.append(currentRoles);
@@ -507,6 +512,8 @@ export async function openPairPanel(document: Document, controller: PairControll
         representative.disabled = locked;
         representative.onchange = () => {if (representative.value) void run(() => controller.selectRepresentative(representative.value));};
         content.append(personField(document, l.representative, representative, session.participants));
+        return;
+        }
         const table = node(document, 'table'), head = node(document, 'tr');
         for (const title of [l.participants, l.driver, l.navigator]) head.append(node(document, 'th', title)); table.append(head);
         const driverMs = totals.reduce((sum, t) => sum + t.driverMs, 0), navigatorMs = totals.reduce((sum, t) => sum + t.navigatorMs, 0);
@@ -521,8 +528,7 @@ export async function openPairPanel(document: Document, controller: PairControll
                 row.append(node(document, 'td', value));
             table.append(row);
         }
-        const timelineHeading = node(document, 'h3', l.timeline); timelineHeading.dataset.pairTimeline = '';
-        content.append(table, timelineHeading);
+        content.append(table);
         if (selectedRange) content.append(button(document, l.timeline, () => {selectedRange = undefined; render();}));
         const timeline = node(document, 'ol'); timeline.className = 'tw-pair-timeline';
         for (const event of session.events) {
@@ -577,7 +583,6 @@ export async function openPairPanel(document: Document, controller: PairControll
             else error.textContent = l.unlinked;
         }
         render(); if (addAccount) {tab = 'accounts'; render(); addButton?.focus();}
-        if (showTimeline) content.querySelector<HTMLElement>('[data-pair-timeline]')?.scrollIntoView();
     } catch {error.textContent = l.unavailable; render();}
 }
 
@@ -681,9 +686,9 @@ export function mountPairAccountControls(element: HTMLElement, vm: object, local
     element.append(trigger); document.body.append(menu);
     let stop: (() => void) | undefined, stopAccounts: (() => void) | undefined, error = '', opening = false;
     const close = (focus = false) => {menu.hidden = true; trigger.setAttribute('aria-expanded', 'false'); if (focus) trigger.focus();};
-    const show = (accounts: boolean, add = false, timeline = false) => {
+    const show = (accounts: boolean, add = false) => {
         const controller = controllers.get(vm); close();
-        if (controller) void openPairPanel(document, controller, locale, undefined, accounts, add, trigger, timeline);
+        if (controller) void openPairPanel(document, controller, locale, undefined, accounts, add, trigger);
     };
     const run = async (action: () => Promise<unknown>) => {
         error = '';
@@ -693,13 +698,13 @@ export function mountPairAccountControls(element: HTMLElement, vm: object, local
         const controller = controllers.get(vm), selected = controller?.selectedAccount();
         trigger.disabled = !controller;
         trigger.replaceChildren(selected?.state.account ? avatar(document, selected.state.account.login, selected.state.account.id) : node(document, 'span', '👤'));
-        trigger.title = `${l.accountMenu} — ${selected?.state.account ? l.representative + ': @' + selected.state.account.login : l.noRepresentative}`;
+        trigger.title = `${l.accountMenu} — ${selected?.state.account ? l.inUse + ': @' + selected.state.account.login : l.noAccount}`;
         trigger.setAttribute('aria-label', trigger.title);
         menu.replaceChildren();
         const add = (label: string, action: () => void, disabled = false) => {
             const item = button(document, label, action, disabled); item.role = 'menuitem'; menu.append(item); return item;
         };
-        menu.append(node(document, 'strong', l.representative));
+        menu.append(node(document, 'strong', l.commitAccount));
         if (error) {const message = node(document, 'p', error); message.role = 'alert'; menu.append(message);}
         const connected = controller?.host.accounts.list().filter(account => account.state.status === 'connected' && account.state.account) ?? [];
         for (const account of connected) {
@@ -712,9 +717,8 @@ export function mountPairAccountControls(element: HTMLElement, vm: object, local
         if (connected.length) menu.append(divider(document));
         add(l.add, () => show(true, true));
         menu.append(divider(document));
-        add(l.accountTitle, () => show(true));
-        add(l.pairTab, () => show(false));
-        add(l.timeline, () => show(false, false, true));
+        add(l.manageAccounts, () => show(true));
+        add(l.title, () => show(false));
         menu.append(divider(document));
         for (const account of connected) add('@' + account.state.account!.login + ' — ' + l.disconnect, () => {
             close(); void confirmSignOut(document, controller!, locale, account.id).finally(() => trigger.focus());
