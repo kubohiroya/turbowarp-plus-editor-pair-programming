@@ -1,23 +1,10 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {createServer} from 'node:http';
-import {readFile} from 'node:fs/promises';
 import {chromium} from '@playwright/test';
+import {head, serve} from './server.js';
 
 test('toolbar icon opens the panel and tracks driver, pause, end and controller lifetime', async t => {
-    const server = createServer(async (req, res) => {
-        try {
-            if (req.url === '/') {
-                res.setHeader('content-type', 'text/html');
-                res.end('<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/src/styles.css"><header></header>'); return;
-            }
-            if (!/^\/(?:dist\/[a-z-]+\.js|src\/styles\.css)$/u.test(req.url)) throw Error('path');
-            res.setHeader('content-type', req.url.endsWith('.css') ? 'text/css' : 'text/javascript');
-            res.end(await readFile(new URL('..' + req.url, import.meta.url)));
-        } catch {res.statusCode = 404; res.end();}
-    });
-    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    t.after(() => new Promise(resolve => server.close(resolve)));
+    const origin=await serve(t,`<!doctype html>${head}<header></header>`);
     const browser = await chromium.launch({headless: true}); t.after(() => browser.close());
     const page = await browser.newPage(), errors = []; page.on('pageerror', error => errors.push(error.message));
     const avatarRequests = [];
@@ -29,7 +16,7 @@ test('toolbar icon opens the panel and tracks driver, pause, end and controller 
         return route.fulfill({contentType: 'image/svg+xml', headers: {'access-control-allow-origin': '*'},
             body: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="12" fill="#7656b5"/></svg>'});
     });
-    await page.goto(`http://127.0.0.1:${server.address().port}`);
+    await page.goto(origin);
     await page.evaluate(async () => {
         const api = window.api = await import('/dist/index.js');
         window.vm = {};

@@ -1,25 +1,17 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {createServer} from 'node:http';
-import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {chromium} from '@playwright/test';
+import {head, serve} from './server.js';
 
 test('headless pair UI records swaps, preserves shared attribution, hands push to another account and restores IndexedDB',async t=>{
-    const server=createServer(async(req,res)=>{
-        try{
-            if(req.url==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><html lang="ja"><head><meta charset="utf-8"><link rel="stylesheet" href="/src/styles.css"></head><body></body></html>');return;}
-            if(!/^\/(?:dist\/[a-z-]+\.js|src\/styles\.css)$/u.test(req.url))throw Error('path');
-            res.setHeader('content-type',req.url.endsWith('.css')?'text/css':'text/javascript');res.end(await readFile(new URL('..'+req.url,import.meta.url)));
-        }catch{res.statusCode=404;res.end();}
-    });
-    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));
+    const origin=await serve(t,`<!doctype html><html lang="ja"><head>${head}</head><body></body></html>`);
     const browser=await chromium.launch({headless:true});t.after(()=>browser.close());
     const page=await browser.newPage({viewport:{width:1040,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
     await page.route('https://avatars.githubusercontent.com/**', route=>route.fulfill({
         contentType:'image/svg+xml',headers:{'access-control-allow-origin':'*'},
         body:'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="12" fill="#7656b5"/></svg>'}));
-    await page.goto(`http://127.0.0.1:${server.address().port}`);
+    await page.goto(origin);
     await page.evaluate(async()=>{
         const api=window.api=await import('/dist/index.js'),root=await navigator.storage.getDirectory();
         const store=window.store=api.createIndexedDbStore(indexedDB),id=await store.workspace(root);
@@ -64,7 +56,12 @@ test('headless pair UI records swaps, preserves shared attribution, hands push t
     await panel.getByRole('button',{name:'閉じる',exact:true}).click();
     await page.evaluate(()=>{window.preparing=window.controller.prepareCommit('衝突判定を追加',(s,r)=>window.api.confirmRepresentative(document,window.controller,'ja',s,[r],'commit','衝突判定を追加'));});
     const confirmation=page.getByRole('dialog',{name:'共同コミットを確認',exact:true});
-    await confirmation.waitFor();assert.equal(await confirmation.getByLabel('代表者',{exact:true}).inputValue(),'github-user:1');
+    await confirmation.waitFor();
+    // Shared frame: the × in the header bar closes, cancel sits left of confirm, and screen changes stay in the body.
+    assert.equal(await confirmation.locator('.tw-plus-dialog__header').getByRole('button',{name:'閉じる',exact:true}).count(),1);
+    assert.deepEqual(await confirmation.locator('.tw-plus-dialog-actions > button').evaluateAll(buttons=>buttons.map(b=>b.dataset.dialogAction)),['cancel','confirm']);
+    assert.equal(await confirmation.locator('.tw-plus-dialog-actions').getByRole('button',{name:'GitHubアカウント',exact:true}).count(),0);
+    await confirmation.screenshot({path:fileURLToPath(new URL('../test-results/pair-commit-dialog.png',import.meta.url))});assert.equal(await confirmation.getByLabel('代表者',{exact:true}).inputValue(),'github-user:1');
     assert.match(await confirmation.getByLabel('代表者',{exact:true}).locator('..').locator('img').getAttribute('src'),/\/u\/1\?s=64$/);
     assert.equal(await confirmation.locator('li .tw-pair-avatar').count(),2);
     await confirmation.getByRole('button',{name:'確定',exact:true}).click();
