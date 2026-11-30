@@ -29,7 +29,8 @@
 .tw-pair-account-menu>button:disabled{opacity:.5;cursor:default}
 .tw-pair-account-menu [role=alert]{color:#b3261e}
 .tw-pair-dialog nav{display:flex;gap:.5rem;border-bottom:1px solid #ccd2df;margin-block-end:1rem}
-.tw-pair-dialog nav [aria-pressed=true]{background:var(--ui-black-transparent,#0002);font-weight:700}
+/* Same specificity as the body button rule above plus the nav, so the selected panel stays visible. */
+.tw-pair-dialog .tw-plus-dialog__body nav button[aria-pressed=true]{border-color:var(--looks-secondary,#855cd6);box-shadow:inset 0 -3px 0 var(--looks-secondary,#855cd6);background:var(--ui-black-transparent,#0002);font-weight:700}
 
 .tw-pair-account-slot{order:100;display:flex;align-items:center;flex:none}
 .tw-pair-divider{block-size:0;border:0;border-block-start:1px solid #ccd2df;border-block-start-color:color-mix(in srgb,currentColor 25%,transparent);margin:.75rem 0}
