@@ -44,6 +44,9 @@ test('toolbar icon opens the panel and tracks driver, pause, end and controller 
     await trigger.click();
     const guide = page.getByRole('dialog', {name: 'ペアプログラミング', exact: true});
     assert.match(await guide.textContent(), /Git管理された作品フォルダーを開くと/);
+    const closeGuide = guide.getByRole('button', {name: '閉じる', exact: true});
+    assert.equal((await closeGuide.textContent()).trim(), ''); assert.equal(await closeGuide.getAttribute('title'), '閉じる');
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), '作品フォルダーを開く');
     await guide.getByRole('button', {name: '作品フォルダーを開く', exact: true}).click();
     assert.equal(await guide.count(), 0); assert.equal(await page.evaluate(() => window.folderOpened), 1);
     assert.equal(await page.evaluate(() => document.activeElement?.className), 'tw-pair-trigger');
@@ -60,7 +63,11 @@ test('toolbar icon opens the panel and tracks driver, pause, end and controller 
     assert.equal(await trigger.isEnabled(), true);
     await trigger.click();
     const panel = page.getByRole('dialog', {name: 'アカウント・ペアプロ', exact: true}); await panel.waitFor();
-    await panel.getByRole('button', {name: '閉じる', exact: true}).click();
+    const closePanel = panel.getByRole('button', {name: '閉じる', exact: true});
+    // Like the other dialogs, the close button is an X icon: no visible text, a localized title and accessible name.
+    assert.equal((await closePanel.textContent()).trim(), ''); assert.equal(await closePanel.getAttribute('title'), '閉じる');
+    assert.equal(await closePanel.locator('svg').count(), 1);
+    await closePanel.click();
     await page.evaluate(() => window.controller.start(window.people, 'github:alice', 'github:bob', 'driver'));
     assert.equal(await name.textContent(), '田中 & Alice');
     await trigger.locator('.tw-pair-avatar[data-loaded="true"]').waitFor();
