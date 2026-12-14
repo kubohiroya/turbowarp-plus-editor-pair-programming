@@ -48,6 +48,16 @@ UIはこのパッケージが所有します。Editorはマウントの結線、
 
 Desktopのペア用認証はメモリ内だけで保持し、既存の単独アカウント用資格情報ストアを共用しません。Webは設定済みBFFとGitプロキシが必要です。ペアアカウントでの通常のGit pushを対象とし、既存のPR作成・公開サービス用の専用認可へ資格情報を流用しません。個人worktree、遠隔同時編集、作品全量のスナップショットは初期版の対象外です。
 
+## 組み込み（ホスト向けの API）
+
+パッケージのルートから次を import できます。スタイルは `@kubohiroya/turbowarp-plus-editor-pair-programming/styles.css` で読み込みます。
+
+- `createPairProgrammingIntegration(options)`: 作品フォルダーの Git 操作をホストから受け取り、`{controller, restore, collaboration, dispose}` を返します。IndexedDB が使えない環境では `undefined` を返します。`options` は `vm`・`document`・`locale`・`accounts`（`AccountConnections`）と、ホストが渡す `getRepository`・`inspect`・`outgoing`・`hasCommit`・`showCommit`・`commitForHandoff`・`switchBranch`・`getSession` です。`collaboration` の `prepareCommit`・`committed`・`runPush`・`showCommitWork` を、ホストのコミット・プッシュの処理から呼びます。`dispose()` で休憩の記録・ロック・認証接続を片付けます。
+- `mountPairProgrammingControls(element, vm, locale, {openFolder})`: 👥ボタン、ドライバー名の表示、休憩後の「再開」の表示を `element` に描きます。戻り値の関数で取り外します。
+- `mountPairAccountControls(element, vm, locale)`: 右上のアバターとアカウントのメニューを描きます。`openPairAccounts(vm, locale)` で「アカウント」を直接開けます。
+- `createPairConnectionSettings(base, getController, accounts, openAccounts)`: ホストの Git 接続設定を、ペアプロとアバターメニューが共有する1つのアカウント一覧につなぎます。
+- `registerPairController(vm, controller)` / `pairControllerFor(vm)`: 作品（VM）に対するコントローラーの登録と取得です。
+
 ## 本人の照合
 
 GitHubへの操作では、認証ホストが確認した変更されないユーザーIDと参加者の `githubUserId` を照合します。新しい参加者IDは `github-user:<ユーザーID>` とし、ログイン名は表示とコミット記録のスナップショットに使います。同じIDの名前変更は受け入れ、同じログイン名でも異なるIDへの置き換えは拒否します。プロフィール画像もユーザーIDのURLから読み込みます。
