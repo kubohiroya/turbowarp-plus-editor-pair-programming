@@ -1,5 +1,7 @@
 # TurboWarp Plus Editor Pair Programming
 
+[English](README.md) | 日本語
+
 同じPC・同じ画面を共有するペアの、役割交代・代表者・共同コミット・振り返りを扱うMPL-2.0の独立パッケージです。
 追跡先: [Editor #883](https://github.com/kubohiroya/turbowarp-plus-editor/issues/883)。役割交代・共同コミット・複数GitHubアカウントと振り返りを支援する独立パッケージです。
 
