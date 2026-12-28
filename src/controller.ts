@@ -68,6 +68,8 @@ export class PairController {
     get editable() {return this.host.canEdit?.() !== false;}
     subscribe(listener: () => void) {this.listeners.add(listener); return () => {this.listeners.delete(listener);};}
     private changed() {for (const listener of this.listeners) listener();}
+    /** Tells the views that something they read beside the session changed, such as the open folder. */
+    refresh() {this.changed();}
     now() {return Math.max(this.host.now?.() ?? Date.now(), this.session?.events.at(-1)?.at ?? 0);}
     get activePair() {return !!this.session && !roles(this.session).ended;}
     /** The toolbar offers to resume only an automatic pause; a pause the pair chose stays quiet. */

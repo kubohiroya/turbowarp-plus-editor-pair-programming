@@ -2,7 +2,7 @@
 import {PairController, type AccountConnections, type CommitAttribution, type ProxySession} from './controller.js';
 import {nextWorkStart, PairError, roles, type GitPoint, type WorkRange} from './model.js';
 import {createIndexedDbStore} from './store.js';
-import {confirmRepresentative, dialogButton, labelsFor, openPairPanel, pairDialog, registerPairController} from './ui.js';
+import {confirmRepresentative, dialogButton, labelsFor, openPairPanel, pairDialog, pairDialogDocument, registerPairController} from './ui.js';
 
 export interface PairIntegrationOptions {
     vm: object; document: Document; locale: string; accounts: AccountConnections;
@@ -44,13 +44,13 @@ export function createPairProgrammingIntegration(options: PairIntegrationOptions
         return {id, root: repository.root, ...inspected};
     };
     const confirmCommit = (session: NonNullable<PairController['session']>, range: WorkRange, message: string) =>
-        confirmRepresentative(document, controller, locale, session, [range], 'commit', message);
+        confirmRepresentative(pairDialogDocument(controller, document), controller, locale, session, [range], 'commit', message);
     const controller = new PairController({workspace, store, accounts: options.accounts, canEdit: () => editable,
         onOpen: () => restore(),
         async handoff(method, branch, prepare) {
             if (method === 'continue') return;
             if (method === 'branch' && !branch?.trim()) throw new Error('branch');
-            const message = await askMessage(document, locale);
+            const message = await askMessage(pairDialogDocument(controller, document), locale);
             if (!message) throw new PairError('cancelled');
             const attribution = await prepare(message, (session, range) => confirmCommit(session, range, message));
             if (!attribution) throw new PairError('cancelled');
@@ -62,9 +62,13 @@ export function createPairProgrammingIntegration(options: PairIntegrationOptions
             return !!repository && await options.hasCommit(repository.root, oid) && repository.current();
         }
     });
+    let openWorkspace: string | undefined;
+    /** Follows the open folder. The host calls this when a folder is opened, replaced or closed. */
     const restore = () => restoring ??= (async () => {
         const current = await workspace();
-        if (!current) return;
+        const moved = openWorkspace !== current?.id;
+        openWorkspace = current?.id;
+        if (!current) {if (moved) controller.refresh(); return;}
         const changed = controller.session?.workspaceId !== current.id;
         let acquired = false;
         if (leaseWorkspace !== current.id || !editable) {
@@ -89,6 +93,7 @@ export function createPairProgrammingIntegration(options: PairIntegrationOptions
             // Restored after a restart in the paused state: offer to resume, as after an automatic pause.
             if (controller.session && controller.session.revision !== before) controller.suggestResume();
         }
+        if (moved) controller.refresh();
     })().finally(() => {restoring = undefined;});
     const pause = () => {
         const session = controller.session;
@@ -135,7 +140,7 @@ export function createPairProgrammingIntegration(options: PairIntegrationOptions
             // After pair work ends, commits made alone are pushed by the selected account, as they were committed.
             if (!await controller.pushNeedsPair(oids)) return controller.runSoloPush(execute);
             return controller.runPush(oids, (session, ranges, summary) =>
-                confirmRepresentative(document, controller, locale, session, ranges, 'push', undefined, summary), execute);
+                confirmRepresentative(pairDialogDocument(controller, document), controller, locale, session, ranges, 'push', undefined, summary), execute);
         },
         showCommitWork(oid: string) {
             void openPairPanel(document, controller, locale, oid);
