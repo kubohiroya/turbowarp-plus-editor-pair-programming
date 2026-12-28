@@ -29,7 +29,7 @@ test('sign-out stays usable during push, shows pending/retry states, clears the 
             .then(()=> 'sent',error=>error.code);
         await api.openPairPanel(document,window.controller,'ja',undefined,true);
     });
-    const panel=page.getByRole('dialog',{name:'アカウント・ペアプロ',exact:true});
+    const panel=page.getByRole('dialog',{name:'アカウント',exact:true}),work=page.getByRole('dialog',{name:'ペアプログラミング',exact:true});
     const signOut=panel.locator('.tw-pair-account').first().getByRole('button',{name:'このエディターからサインアウト',exact:true});
     assert.equal(await signOut.isEnabled(),true);await signOut.click();
     const confirmation=page.getByRole('dialog',{name:'サインアウトを確認',exact:true});
@@ -49,9 +49,10 @@ test('sign-out stays usable during push, shows pending/retry states, clears the 
     await confirmation.getByRole('button',{name:'全員をサインアウト',exact:true}).click();await page.evaluate(()=>window.finishDisconnect(true));
     await page.waitForFunction(()=>window.views.every(v=>v.signOut?.session==='revoked'));
     assert.equal(await page.evaluate(()=>window.controller.session.participants.length),2);
-    await panel.getByRole('button',{name:'タイムライン',exact:true}).click();
-    assert.equal(await panel.getByText('サインアウトに伴う代表者の解除',{exact:true}).count(),1);
     await panel.getByRole('button',{name:'閉じる',exact:true}).click();
+    await page.evaluate(()=>window.api.openPairPanel(document,window.controller,'ja',undefined,false,false,undefined,true));
+    assert.equal(await work.getByText('サインアウトに伴う代表者の解除',{exact:true}).count(),1);
+    await work.getByRole('button',{name:'閉じる',exact:true}).click();
     await page.evaluate(async()=>{
         for(const view of window.views){view.state={status:'connected',account:{id:view.id==='a'?1:2,login:view.id==='a'?'alice':'bob'}};delete view.signOut;}
         const host=window.controller.host;
@@ -69,8 +70,9 @@ test('sign-out stays usable during push, shows pending/retry states, clears the 
     await link.getByRole('button',{name:'確定',exact:true}).click();
     await page.waitForFunction(()=>window.controller.session.participants[0].githubUserId===1);
     assert.equal(await page.evaluate(()=>window.controller.session.participants[0].id),'legacy-a');
-    await panel.getByRole('button',{name:'タイムライン',exact:true}).click();
-    assert.equal(await panel.getByText('GitHubアカウントの本人確認',{exact:true}).count(),1);
-    assert.equal(await panel.locator('table img').getAttribute('src'),'https://avatars.githubusercontent.com/u/1?s=64');
+    await panel.getByRole('button',{name:'閉じる',exact:true}).click();
+    await page.evaluate(()=>window.api.openPairPanel(document,window.controller,'ja',undefined,false,false,undefined,true));
+    assert.equal(await work.getByText('GitHubアカウントの本人確認',{exact:true}).count(),1);
+    assert.equal(await work.locator('table img').getAttribute('src'),'https://avatars.githubusercontent.com/u/1?s=64');
     assert.deepEqual(errors,[]);
 });

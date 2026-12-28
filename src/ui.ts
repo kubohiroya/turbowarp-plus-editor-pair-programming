@@ -5,9 +5,9 @@ import {PairController, type AccountView, type CommitChoice} from './controller.
 import {createPlusDialog, type PlusDialogSize} from '@kubohiroya/turbowarp-plus-editor-windows';
 
 const en = {
-    accountTitle: 'Accounts and pair programming', accountMenu: 'Accounts and pair programming', chooseAccount: 'Use this account',
+    accountTitle: 'Accounts', accountMenu: 'Accounts', chooseAccount: 'Use this account',
     accountHelp: 'The selected account creates future commits and pushes. During a pair session, it is the representative. Changing it keeps roles and existing commits unchanged.',
-    pairTab: 'Pair programming', commitAccount: 'Account for commits', inUse: 'In use', noAccount: 'Choose an account', manageAccounts: 'Manage accounts', accountTab: 'Accounts', mode: 'Connection mode', remote: 'GitHub repository URL',
+    pairTab: 'Pair programming', commitAccount: 'Account for commits', inUse: 'In use', noAccount: 'Choose an account', manageAccounts: 'Manage accounts', mode: 'Connection mode', remote: 'GitHub repository URL',
     reviewPermission: 'Allow pull request reviews', authMethod: 'Authentication method', remember: 'Save this token on this device',
     login: 'GitHub account name', pairMemberOnly: 'Choose a participant of the current pair session.',
     restoreDesktop: 'Restore saved Desktop connection',
@@ -55,9 +55,9 @@ const en = {
     openFolder: 'Open project folder', commitMessage: 'Commit message'
 };
 const ja: typeof en = {
-    accountTitle: 'アカウント・ペアプロ', accountMenu: 'アカウント・ペアプロ', chooseAccount: 'このアカウントを使う',
+    accountTitle: 'アカウント', accountMenu: 'アカウント', chooseAccount: 'このアカウントを使う',
     accountHelp: '選んだアカウントで今後のコミットとプッシュを行います。ペア作業中は、このアカウントが代表者になります。切り替えても役割と既存コミットは変わりません。',
-    pairTab: 'ペアプロ', commitAccount: 'コミットに使うアカウント', inUse: '使用中', noAccount: 'アカウントを選択', manageAccounts: 'アカウントの管理', accountTab: 'アカウント', mode: '接続方式', remote: 'GitHubリポジトリURL',
+    pairTab: 'ペアプロ', commitAccount: 'コミットに使うアカウント', inUse: '使用中', noAccount: 'アカウントを選択', manageAccounts: 'アカウントの管理', mode: '接続方式', remote: 'GitHubリポジトリURL',
     reviewPermission: 'プルリクエストのレビューを許可する', authMethod: '認証方式', remember: 'このトークンを端末に保存する',
     login: 'GitHubアカウント名', pairMemberOnly: '現在のペア作業の参加者から選択してください。',
     restoreDesktop: '保存済みDesktop接続を復元',
@@ -272,20 +272,34 @@ export function confirmRepresentative(document: Document, controller: PairContro
     frame.showModal(); return result;
 }
 
-export async function openPairPanel(document: Document, controller: PairController, locale = 'en', commitOid?: string, showAccounts = false, addAccount = false, returnFocus?: HTMLElement, showTimeline = false) {
-    const l = labelsFor(locale), frame = pairDialog(document, locale, l.accountTitle, 'large'), dialog = frame.dialog;
+/** Which part of the work to show: a recorded commit's work, or the timeline. Without either, the current roles. */
+export interface PairPanelRequest {commit?: string; timeline?: boolean}
+interface PairViewOptions {
+    /** The accounts, or the pair's roles and timeline. They are separate screens. */
+    kind: 'accounts' | 'work';
+    openFolder?: () => void;
+}
+/** One screen without its frame: a dialog holds the accounts, a panel of the host holds the pair work. */
+function createPairView(document: Document, controller: PairController, locale: string, {kind, openFolder}: PairViewOptions) {
+    const l = labelsFor(locale), element = node(document, 'div');
     const content = node(document, 'div'), error = node(document, 'p'); error.setAttribute('role', 'alert');
-    const identities = new Map<string, {name: string; email: string}>();
-    let tab: 'accounts' | 'pair' | 'timeline' = showAccounts ? 'accounts' : showTimeline || commitOid ? 'timeline' : 'pair';
+    const identityOf = (view: AccountView) => {
+        const account = view.state.account!, saved = controller.session?.participants.find(p => sameGitHubUser(p, account));
+        return controller.accountIdentity(view) ?? {name: saved?.name ?? account.login, email: saved?.email ?? ''};
+    };
+    // The panel can be in a separate window, which its dialogs then belong to.
+    const here = () => element.ownerDocument;
+    let tab: 'pair' | 'timeline' = 'pair';
     let remote = '', mode = controller.host.accounts.modes[0], authMethod = 'github-app', remember = false, credentialLogin = '';
     let write = false, review = false, methods: readonly string[] = ['github-app'];
     let addButton: HTMLButtonElement | undefined;
-    const nav = node(document, 'nav'); nav.setAttribute('aria-label', l.accountTitle);
-    const accountTab = button(document, l.accountTab, () => {tab = 'accounts'; viewedSession = null; render();});
+    let loaded = false, available = false, loading = 0, disposed = false, composing = false, stale = false;
+    const nav = node(document, 'nav'); nav.setAttribute('aria-label', l.title);
     const pairTab = button(document, l.pairTab, () => {tab = 'pair'; render();});
     const timelineTab = button(document, l.timeline, () => {tab = 'timeline'; render();});
-    // The tabs are navigation inside the body, directly under the header bar.
-    nav.append(accountTab, pairTab, timelineTab); frame.body.append(nav, error, content);
+    nav.append(pairTab, timelineTab);
+    if (kind === 'work') element.append(nav);
+    element.append(error, content);
     const loadMethods = async () => {
         methods = mode === 'desktop' ? await controller.host.accounts.getDesktopAuthMethods?.(remote || undefined) ?? ['github-app'] : ['github-app'];
         if (!methods.includes(authMethod)) authMethod = methods[0] ?? '';
@@ -298,8 +312,7 @@ export async function openPairPanel(document: Document, controller: PairControll
         error.textContent = '';
         try {
             await action();
-            const workspace = await controller.host.workspace();
-            if (workspace) history = await controller.host.store.list(workspace.id);
+            await load();
         } catch (failure) {
             const code = (failure as {code?: string; message?: string}).code ?? (failure as Error).message;
             if (code !== 'cancelled') error.textContent = code === 'identity' || code === 'ACCOUNT_ID_REQUIRED' ? l.identityRequired : l.failed;
@@ -333,9 +346,9 @@ export async function openPairPanel(document: Document, controller: PairControll
             }
             section.append(button(document, l.check, () => {void run(async () => {const updated = await controller.host.accounts.refresh(view.id); if (updated.state.status === 'connected' && !controller.activePair && !controller.selectedAccount()) await controller.selectAccount(updated.id);});}, controller.busy));
         } else {
-            const account = view.state.account, login = account.login,
+            const account = view.state.account,
                 saved = controller.session?.participants.find(p => sameGitHubUser(p, account));
-            const identity = identities.get(view.id) ?? controller.accountIdentity(view) ?? {name: saved?.name ?? login, email: saved?.email ?? ''}; identities.set(view.id, identity);
+            const identity = {...identityOf(view)};
             const heading = node(document, 'strong'); heading.append(personView(document, account)); section.append(heading);
             if (isGitHubUserId(account.id)) section.append(node(document, 'small', `${l.githubId}: ${account.id}`));
             const name = node(document, 'input'); name.value = identity.name; name.maxLength = 256; name.oninput = () => {identity.name = name.value; controller.setAccountIdentity(view, identity.name, identity.email);};
@@ -359,24 +372,57 @@ export async function openPairPanel(document: Document, controller: PairControll
                 const choice = select(document, [{value: '', label: l.chooseParticipant}, ...legacy.map(p =>
                     ({value: p.id, label: `${p.name} (@${p.login})`}))]);
                 const link = button(document, l.linkAccount, () => {void run(() =>
-                    confirmParticipantLink(document, controller, locale, choice.value, view.id));}, true);
+                    confirmParticipantLink(here(), controller, locale, choice.value, view.id));}, true);
                 choice.onchange = () => {link.disabled = !choice.value || controller.busy || !controller.editable;};
                 section.append(field(document, l.savedParticipant, choice), link);
             }
         }
         section.append(divider(document), button(document, l.disconnect,
-            () => {void run(() => confirmSignOut(document, controller, locale, view.id));}, controller.signingOut.has(view.id)));
+            () => {void run(() => confirmSignOut(here(), controller, locale, view.id));}, controller.signingOut.has(view.id)));
         parent.append(section);
     };
+    /** Reads the open folder and its recorded sessions again, as the folder may have changed meanwhile. */
+    const load = async () => {
+        const turn = ++loading, workspace = await controller.host.workspace();
+        const list = workspace ? await controller.host.store.list(workspace.id) : [];
+        if (disposed || turn !== loading) return;
+        if (!loaded) remote = workspace?.remote ?? '';
+        loaded = true; available = !!workspace; history = list;
+        if (viewedSession && !history.some(s => s.id === viewedSession!.id)) viewedSession = null;
+    };
+    /** Draws again, keeping the focus and the selection: a panel stays open while other work changes the session. */
     const render = () => {
+        if (disposed) return;
+        if (composing) {stale = true; return;}
+        const keyOf = (item: Element) => item.tagName + (item.getAttribute('aria-label') ?? item.textContent);
+        const active = here().activeElement, focused = active && content.contains(active) ? active as HTMLInputElement : null;
+        const selection = focused && 'selectionStart' in focused ? [focused.selectionStart, focused.selectionEnd] : null;
+        const same = focused && [...content.querySelectorAll(focused.tagName)].filter(item => keyOf(item) === keyOf(focused)).indexOf(focused);
+        const scroll = element.scrollTop;
+        draw();
+        element.scrollTop = scroll;
+        if (!focused) return;
+        const next = [...content.querySelectorAll<HTMLInputElement>(focused.tagName)].filter(item => keyOf(item) === keyOf(focused))[same!];
+        next?.focus({preventScroll: true});
+        // Email and URL fields have no selection to restore.
+        if (next && selection?.[0] != null) next.setSelectionRange(selection[0], selection[1]);
+    };
+    const draw = () => {
         content.replaceChildren();
+        nav.hidden = !available;
+        if (kind === 'work' && !available) {
+            if (!loaded) return;
+            content.append(node(document, 'p', l.unavailableHelp));
+            if (openFolder) content.append(button(document, l.openFolder, openFolder));
+            return;
+        }
         const session = viewedSession ?? controller.session, state = session && roles(session);
         if (selectedRange && selectedRange.sessionId !== session?.id) selectedRange = undefined;
         const historical = !!viewedSession && viewedSession.id !== controller.session?.id;
         const locked = controller.busy || !controller.editable || historical;
         const sessions = [controller.session, ...history].filter((s): s is PairSession => !!s)
             .filter((s, i, all) => all.findIndex(other => other.id === s.id) === i);
-        if (sessions.length && tab !== 'accounts') {
+        if (sessions.length && kind === 'work') {
             const choice = select(document, sessions.map(s => ({value: s.id,
                 label: `${new Date(s.events[0].at).toLocaleString(locale)} · ${s.participants.map(p => p.name).join(' / ')}`})), session?.id);
             choice.onchange = () => {viewedSession = choice.value === controller.session?.id ? null : sessions.find(s => s.id === choice.value)!;
@@ -388,12 +434,12 @@ export async function openPairPanel(document: Document, controller: PairControll
         if (controller.signOutHistoryPending) content.append(node(document, 'p', l.signOutHistoryPending),
             button(document, l.retryHistory, () => {void run(() => controller.retrySignOutHistory());}, controller.busy || !controller.editable));
         const accounts = controller.host.accounts.list();
-        accountTab.setAttribute('aria-pressed', String(tab === 'accounts')); pairTab.setAttribute('aria-pressed', String(tab === 'pair'));
+        pairTab.setAttribute('aria-pressed', String(tab === 'pair'));
         timelineTab.setAttribute('aria-pressed', String(tab === 'timeline'));
-        if (tab === 'accounts') {
+        if (kind === 'accounts') {
         content.append(node(document, 'p', l.accountHelp));
         if (controller.activePair) content.append(node(document, 'small', l.pairMemberOnly));
-        content.append(button(document, l.signOutAll, () => {void run(() => confirmSignOut(document, controller, locale));},
+        content.append(button(document, l.signOutAll, () => {void run(() => confirmSignOut(here(), controller, locale));},
             !accounts.some(a => !a.signOut || a.signOut.retryable)));
         const connections = node(document, 'details'); connections.open = accountsOpen;
         connections.append(node(document, 'summary', l.connections));
@@ -450,15 +496,15 @@ export async function openPairPanel(document: Document, controller: PairControll
             driver.onchange = () => {initialDriver = driver.value;}; navigator.onchange = () => {initialNavigator = navigator.value;};
             const people = connected.map(a => ({id: a.id, login: a.state.account!.login, githubUserId: a.state.account!.id}));
             content.append(personField(document, l.driver, driver, people), personField(document, l.navigator, navigator, people));
-            content.append(node(document, 'p', l.noParticipants), button(document, l.start, () => {void run(async () => {
+            content.append(node(document, 'p', l.noParticipants), button(document, l.manageAccounts,
+                () => {void openPairPanel(here(), controller, locale, undefined, true);}), button(document, l.start, () => {void run(async () => {
                 const connected = accounts.filter(a => a.state.status === 'connected' && isGitHubUserId(a.state.account?.id));
                 const people: Participant[] = connected.map(a => ({id: 'github-user:' + a.state.account!.id,
-                    githubUserId: a.state.account!.id, login: a.state.account!.login, name: identities.get(a.id)!.name, email: identities.get(a.id)!.email}));
+                    githubUserId: a.state.account!.id, login: a.state.account!.login, ...identityOf(a)}));
                 for (let i = 0; i < people.length; i++) controller.bindParticipant(people[i], connected[i].id);
                 const chosen = (id: string) => people[connected.findIndex(a => a.id === id)]?.id;
                 await controller.start(people, chosen(initialDriver), chosen(initialNavigator), preference.value as 'driver' | 'navigator');
-                accountsOpen = false;
-            });}, locked || connected.length < 2 || connected.some(a => !identities.get(a.id)?.email)));
+            });}, locked || connected.length < 2 || connected.some(a => !identityOf(a).email)));
         }
         }
         if (!session) {if (tab === 'timeline') content.append(node(document, 'p', l.noSession)); return;}
@@ -556,57 +602,118 @@ export async function openPairPanel(document: Document, controller: PairControll
             setTimeout(() => URL.revokeObjectURL(url), 1000);
         }));
     };
-    const unsubscribe = controller.subscribe(render);
+    const fail = () => {error.textContent = l.failed; render();};
+    const unsubscribe = controller.subscribe(() => {
+        render();
+        // The folder and the saved sessions are only read between operations.
+        if (loaded && !controller.busy) void load().then(render, fail);
+    });
     const stopAccounts = controller.host.accounts.subscribe?.(render);
-    dialog.addEventListener('close', () => {unsubscribe(); stopAccounts?.(); dialog.remove(); returnFocus?.focus();}, {once: true});
+    // Drawing again would cancel text that an input method is still composing.
+    content.addEventListener('compositionstart', () => {composing = true;});
+    content.addEventListener('compositionend', () => {composing = false; if (stale) {stale = false; render();}});
+    const show = async ({commit, timeline}: PairPanelRequest = {}) => {
+        if (commit || timeline) tab = 'timeline';
+        else tab = 'pair';
+        error.textContent = '';
+        try {
+            await controller.host.onOpen?.(); if (await controller.host.workspace()) await controller.open();
+            await load(); await loadMethods();
+            if (commit) {
+                const recorded = (s: PairSession) => s.events.find(e => e.kind === 'commit' && e.oid === commit);
+                const related = [controller.session, ...history].find(s => s && recorded(s)), event = related && recorded(related);
+                viewedSession = related?.id === controller.session?.id ? null : related ?? null;
+                if (event?.kind === 'commit') selectedRange = event.range;
+                else error.textContent = l.unlinked;
+            }
+        } catch {loaded = true; error.textContent = l.unavailable;}
+        render();
+    };
+    return {element, show, focusAdd() {addButton?.focus();}, dispose() {disposed = true; unsubscribe(); stopAccounts?.(); element.remove();}};
+}
+
+/** Shows the accounts in a dialog, or the pair work in the host's panel. A host without the panel gets a dialog for both. */
+export async function openPairPanel(document: Document, controller: PairController, locale = 'en', commitOid?: string, showAccounts = false, addAccount = false, returnFocus?: HTMLElement, showTimeline = false) {
+    const request = {commit: commitOid, timeline: showTimeline}, vm = controllerVms.get(controller);
+    if (!showAccounts && vm && panelOpeners.get(vm)?.(request)) return;
+    const l = labelsFor(locale), frame = pairDialog(document, locale, showAccounts ? l.accountTitle : l.title, 'large');
+    const view = createPairView(document, controller, locale, {kind: showAccounts ? 'accounts' : 'work'});
+    frame.body.append(view.element);
+    frame.dialog.addEventListener('close', () => {
+        view.dispose(); frame.dialog.remove(); returnFocus?.focus();
+        // A name or an email entered here decides whether the panel can start pair work.
+        if (showAccounts) controller.refresh();
+    }, {once: true});
     frame.showModal();
-    try {
-        await controller.host.onOpen?.(); if (await controller.host.workspace()) await controller.open(); accountsOpen = showAccounts || !controller.session;
-        const workspace = await controller.host.workspace();
-        if (workspace) {history = await controller.host.store.list(workspace.id); remote = workspace.remote ?? '';}
-        await loadMethods();
-        if (commitOid) {
-            const related = history.find(s => s.events.some(e => e.kind === 'commit' && e.oid === commitOid));
-            viewedSession = related?.id === controller.session?.id ? null : related ?? null;
-            const event = related?.events.find(e => e.kind === 'commit' && e.oid === commitOid);
-            if (event?.kind === 'commit') selectedRange = event.range;
-            else error.textContent = l.unlinked;
-        }
-        render(); if (addAccount) {tab = 'accounts'; render(); addButton?.focus();}
-    } catch {error.textContent = l.unavailable; render();}
+    await view.show(request);
+    if (addAccount) view.focusAdd();
 }
 
 const controllers = new WeakMap<object, PairController>();
+const controllerVms = new WeakMap<PairController, object>();
+const panelOpeners = new WeakMap<object, (request: PairPanelRequest) => boolean>();
+const panelElements = new WeakMap<PairController, HTMLElement>();
+/** The host says how it opens its panel for one project. The opener answers false when it cannot. */
+export function registerPairPanel(vm: object, open: (request: PairPanelRequest) => boolean) {
+    panelOpeners.set(vm, open);
+    return () => {if (panelOpeners.get(vm) === open) panelOpeners.delete(vm);};
+}
+/** The document to ask in: the panel's separate window while the pair works there, or the editor's. */
+export function pairDialogDocument(controller: PairController, document: Document) {
+    const panel = panelElements.get(controller)?.ownerDocument;
+    return panel && panel !== document && panel.defaultView && panel.hasFocus() ? panel : document;
+}
+export interface PairPanelOptions {
+    /** Opens the host's project folder chooser; shown while no Git project folder is open. */
+    openFolder?: () => void;
+}
+/** Draws the roles and the timeline in the host's panel. The element can move to another window while it is mounted. */
+export function mountPairPanel(element: HTMLElement, vm: object, locale = 'en', {openFolder}: PairPanelOptions = {}) {
+    const document = element.ownerDocument, l = labelsFor(locale);
+    let view: ReturnType<typeof createPairView> | undefined, current: PairController | undefined, last: PairPanelRequest = {};
+    const guidance = node(document, 'div'); guidance.className = 'tw-pair-panel';
+    guidance.append(node(document, 'p', l.unavailableHelp));
+    if (openFolder) guidance.append(button(document, l.openFolder, openFolder));
+    const clear = () => {
+        if (current && panelElements.get(current) === element) panelElements.delete(current);
+        view?.dispose(); view = undefined; current = undefined;
+    };
+    const bind = () => {
+        const controller = controllers.get(vm);
+        if (controller && controller === current) return;
+        clear(); guidance.remove();
+        if (!controller) {element.append(guidance); return;}
+        current = controller; panelElements.set(controller, element);
+        view = createPairView(document, controller, locale, {kind: 'work', openFolder});
+        view.element.className = 'tw-pair-panel'; element.append(view.element);
+        void view.show(last); last = {};
+    };
+    const release = onRegistration(vm, bind); bind();
+    return {
+        show(request: PairPanelRequest) {if (view) void view.show(request); else last = request;},
+        dispose() {release(); clear(); guidance.remove();}
+    };
+}
+function onRegistration(vm: object, listener: () => void) {
+    const listeners = registrations.get(vm) ?? new Set<() => void>();
+    registrations.set(vm, listeners); listeners.add(listener);
+    return () => {listeners.delete(listener);};
+}
 const registrations = new WeakMap<object, Set<() => void>>();
 export function registerPairController(vm: object, controller: PairController) {
-    controllers.set(vm, controller);
+    controllers.set(vm, controller); controllerVms.set(controller, vm);
     registrations.get(vm)?.forEach(listener => listener());
     return () => {if (controllers.get(vm) === controller) {controllers.delete(vm); registrations.get(vm)?.forEach(listener => listener());}};
 }
 export const pairControllerFor = (vm: object) => controllers.get(vm);
-function openUnavailable(document: Document, locale: string, openFolder: (() => void) | undefined, returnFocus: HTMLElement) {
-    const l = labelsFor(locale), frame = pairDialog(document, locale, l.title, 'small');
-    frame.dialog.classList.add('tw-pair-unavailable');
-    frame.dialog.addEventListener('close', () => {frame.dialog.remove(); if (returnFocus.isConnected) returnFocus.focus();}, {once: true});
-    frame.body.append(node(document, 'p', l.unavailableHelp));
-    // Choosing a folder leads to another screen, so it stays in the body; the × closes the guidance.
-    const choose = openFolder && button(document, l.openFolder, () => {frame.close(); openFolder();});
-    if (choose) frame.body.append(choose);
-    frame.showModal(); choose?.focus();
-}
-export interface PairProgrammingControlOptions {
-    /** Opens the host's project folder chooser; shown in the guidance while no Git project folder is open. */
-    openFolder?: () => void;
-}
-export function mountPairProgrammingControls(element: HTMLElement, vm: object, locale = 'en', options: PairProgrammingControlOptions = {}) {
+/** Who drives, on the menu bar while pair work is going on. The host's Panels menu opens the panel at any time. */
+export function mountPairProgrammingControls(element: HTMLElement, vm: object, locale = 'en') {
     const l = labelsFor(locale), document = element.ownerDocument;
     const control = button(document, l.title, () => {
         const controller = controllers.get(vm);
         if (controller) void openPairPanel(document, controller, locale);
-        else openUnavailable(document, locale, options.openFolder, control);
     });
     control.className = 'tw-pair-trigger';
-    control.setAttribute('aria-haspopup', 'dialog');
     const icon = node(document, 'span', '👥'); icon.className = 'tw-pair-trigger__icon'; icon.setAttribute('aria-hidden', 'true');
     const indicator = node(document, 'span'); indicator.className = 'tw-pair-trigger__driver';
     indicator.setAttribute('aria-hidden', 'true');
@@ -625,7 +732,7 @@ export function mountPairProgrammingControls(element: HTMLElement, vm: object, l
     let stop: (() => void) | undefined;
     const update = () => {
         const controller = controllers.get(vm), session = controller?.session;
-        control.disabled = false;
+        control.hidden = !controller?.activePair;
         if (controller?.resumeSuggested) {
             if (!prompt.hasChildNodes()) prompt.replaceChildren(resume, dismiss);
             resume.disabled = dismiss.disabled = controller.busy;
@@ -652,10 +759,8 @@ export function mountPairProgrammingControls(element: HTMLElement, vm: object, l
         control.setAttribute('aria-label', control.title);
     };
     const bind = () => {stop?.(); stop = controllers.get(vm)?.subscribe(update); update();};
-    let listeners = registrations.get(vm);
-    if (!listeners) registrations.set(vm, listeners = new Set());
-    listeners.add(bind); bind();
-    return () => {stop?.(); listeners!.delete(bind); control.remove(); prompt.remove();};
+    const release = onRegistration(vm, bind); bind();
+    return () => {stop?.(); release(); control.remove(); prompt.remove();};
 }
 
 /** The header avatar and Git connection actions share this controller and its account pool. */
@@ -741,11 +846,9 @@ export function mountPairAccountControls(element: HTMLElement, vm: object, local
         stop?.(); stopAccounts?.(); const controller = controllers.get(vm);
         stop = controller?.subscribe(render); stopAccounts = controller?.host.accounts.subscribe?.(render); close(); render();
     };
-    let listeners = registrations.get(vm);
-    if (!listeners) registrations.set(vm, listeners = new Set());
-    listeners.add(bind); bind();
+    const release = onRegistration(vm, bind); bind();
     return () => {
-        stop?.(); stopAccounts?.(); listeners!.delete(bind); menu.remove(); trigger.remove(); element.classList.remove('tw-pair-account-slot');
+        stop?.(); stopAccounts?.(); release(); menu.remove(); trigger.remove(); element.classList.remove('tw-pair-account-slot');
         document.removeEventListener('pointerdown', outside); document.defaultView?.removeEventListener('resize', resize);
         if (controllerDocument.get(vm) === document) controllerDocument.delete(vm);
     };

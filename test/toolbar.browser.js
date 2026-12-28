@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {chromium} from '@playwright/test';
 import {head, serve} from './server.js';
 
-test('toolbar icon opens the panel and tracks driver, pause, end and controller lifetime', async t => {
+test('toolbar button appears for pair work and tracks driver, pause, end and controller lifetime', async t => {
     const origin=await serve(t,`<!doctype html>${head}<header></header>`);
     const browser = await chromium.launch({headless: true}); t.after(() => browser.close());
     const page = await browser.newPage(), errors = []; page.on('pageerror', error => errors.push(error.message));
@@ -20,23 +20,11 @@ test('toolbar icon opens the panel and tracks driver, pause, end and controller 
     await page.evaluate(async () => {
         const api = window.api = await import('/dist/index.js');
         window.vm = {};
-        window.folderOpened = 0;
-        window.unmount = api.mountPairProgrammingControls(document.querySelector('header'), window.vm, 'ja', {openFolder: () => {window.folderOpened++;}});
+        window.unmount = api.mountPairProgrammingControls(document.querySelector('header'), window.vm, 'ja');
     });
     const trigger = page.locator('.tw-pair-trigger'), name = trigger.locator('.tw-pair-trigger__driver');
-    assert.equal(await trigger.isEnabled(), true); assert.equal(await trigger.getAttribute('data-state'), 'unavailable');
-    assert.equal(await trigger.textContent(), '👥');
-    assert.equal(await trigger.getAttribute('aria-haspopup'), 'dialog');
-    // Without a Git project folder the button explains how to start and offers the host's folder chooser.
-    await trigger.click();
-    const guide = page.getByRole('dialog', {name: 'ペアプログラミング', exact: true});
-    assert.match(await guide.textContent(), /Git管理された作品フォルダーを開くと/);
-    const closeGuide = guide.getByRole('button', {name: '閉じる', exact: true});
-    assert.equal((await closeGuide.textContent()).trim(), ''); assert.equal(await closeGuide.getAttribute('title'), '閉じる');
-    assert.equal(await page.evaluate(() => document.activeElement?.textContent), '作品フォルダーを開く');
-    await guide.getByRole('button', {name: '作品フォルダーを開く', exact: true}).click();
-    assert.equal(await guide.count(), 0); assert.equal(await page.evaluate(() => window.folderOpened), 1);
-    assert.equal(await page.evaluate(() => document.activeElement?.className), 'tw-pair-trigger');
+    assert.equal(await trigger.getAttribute('data-state'), 'unavailable');
+    assert.equal(await trigger.isVisible(), false, 'without pair work the menu bar has no button');
     await page.evaluate(async () => {
         const root = await navigator.storage.getDirectory(), store = window.api.createIndexedDbStore(indexedDB);
         const id = await store.workspace(root);
@@ -47,15 +35,22 @@ test('toolbar icon opens the panel and tracks driver, pause, end and controller 
         window.people = [{id: 'github:alice', githubUserId: 1, login: 'alice', name: '田中 & Alice', email: 'alice@example.test'},
             {id: 'github:bob', githubUserId: 2, login: 'bob', name: '佐藤とても長い表示名'.repeat(8), email: 'bob@example.test'}];
     });
-    assert.equal(await trigger.isEnabled(), true);
+    assert.equal(await trigger.getAttribute('data-state'), 'idle'); assert.equal(await trigger.isVisible(), false);
+    await page.evaluate(() => window.controller.start(window.people, 'github:alice', 'github:bob', 'driver'));
+    assert.equal(await trigger.isVisible(), true);
+    // The host's panel takes the request; without one the same screen opens in a dialog.
+    await page.evaluate(() => {window.requests = []; window.withdraw = window.api.registerPairPanel(window.vm, request => {window.requests.push(request); return true;});});
     await trigger.click();
-    const panel = page.getByRole('dialog', {name: 'アカウント・ペアプロ', exact: true}); await panel.waitFor();
+    assert.equal(await page.evaluate(() => window.requests.length), 1);
+    assert.equal(await page.getByRole('dialog').count(), 0);
+    await page.evaluate(() => window.withdraw());
+    await trigger.click();
+    const panel = page.getByRole('dialog', {name: 'ペアプログラミング', exact: true}); await panel.waitFor();
     const closePanel = panel.getByRole('button', {name: '閉じる', exact: true});
     // Like the other dialogs, the close button is an X icon: no visible text, a localized title and accessible name.
     assert.equal((await closePanel.textContent()).trim(), ''); assert.equal(await closePanel.getAttribute('title'), '閉じる');
     assert.equal(await closePanel.locator('svg').count(), 1);
     await closePanel.click();
-    await page.evaluate(() => window.controller.start(window.people, 'github:alice', 'github:bob', 'driver'));
     assert.equal(await name.textContent(), '田中 & Alice');
     await trigger.locator('.tw-pair-avatar[data-loaded="true"]').waitFor();
     assert.equal(await trigger.locator('img').getAttribute('src'), 'https://avatars.githubusercontent.com/u/1?s=64');
@@ -80,7 +75,7 @@ test('toolbar icon opens the panel and tracks driver, pause, end and controller 
     await page.waitForFunction(() => document.querySelector('.tw-pair-trigger')?.dataset.state === 'active');
     assert.doesNotMatch(await name.textContent(), /⏸/); assert.equal(await resume.count(), 0);
     await page.evaluate(() => window.controller.command('end'));
-    assert.equal(await name.isVisible(), false); assert.equal(await trigger.getAttribute('aria-label'), 'ペアプログラミング');
+    assert.equal(await trigger.isVisible(), false);
     await page.evaluate(() => window.unregister()); assert.equal(await trigger.getAttribute('data-state'), 'unavailable');
     await page.evaluate(() => window.unmount()); assert.equal(await trigger.count(), 0);
     assert.equal(await page.locator('.tw-pair-resume').count(), 0);

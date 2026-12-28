@@ -20,7 +20,7 @@ test('header account menu shares identity, keeps roles, supports keyboard and ac
         const controller=window.controller=new api.PairController({accounts,store,workspace:async()=>({id,root,point:{branch:'main',head:null},remote:'https://github.com/owner/repo'}),handoff:async()=>{},showCommit(){}});
         window.unregister=api.registerPairController(vm,controller);window.unmount=api.mountPairAccountControls(document.querySelector('#account'),vm,'ja');api.mountPairProgrammingControls(document.querySelector('#pair'),vm,'ja');
     });
-    const trigger=page.locator('.tw-pair-account-trigger'),menu=page.getByRole('menu',{name:'アカウント・ペアプロ',exact:true});
+    const trigger=page.locator('.tw-pair-account-trigger'),menu=page.getByRole('menu',{name:'アカウント',exact:true});
     await trigger.focus();await page.keyboard.press('ArrowDown');await menu.waitFor();
     assert.equal(await menu.getByRole('menuitemradio',{name:'このアカウントを使う @alice',exact:true}).evaluate(e=>e===document.activeElement),true);
     await page.keyboard.press('End');await page.keyboard.press('Escape');assert.equal(await trigger.evaluate(e=>e===document.activeElement),true);
@@ -29,10 +29,10 @@ test('header account menu shares identity, keeps roles, supports keyboard and ac
     assert.equal(await page.evaluate(()=>window.controller.session),null);
     await trigger.click();
     assert.equal(await menu.locator('strong').textContent(),'コミットに使うアカウント');
-    assert.equal(await trigger.getAttribute('title'),'アカウント・ペアプロ — 使用中: @bob');
+    assert.equal(await trigger.getAttribute('title'),'アカウント — 使用中: @bob');
     assert.deepEqual(await menu.getByRole('menuitem').evaluateAll(items=>items.map(i=>i.textContent).slice(0,3)),['GitHubアカウントを追加','アカウントの管理','ペアプログラミング']);
     await menu.getByRole('menuitem',{name:'アカウントの管理',exact:true}).click();
-    const panel=page.getByRole('dialog',{name:'アカウント・ペアプロ',exact:true});
+    const panel=page.getByRole('dialog',{name:'アカウント',exact:true});
     await panel.getByRole('button',{name:'✓ 使用中',exact:true}).waitFor();
     await panel.getByLabel('本人が確認したコミット用メール').nth(1).fill('bob@example.test');
     assert.equal(await page.evaluate(()=>window.controller.soloCommit('Solo').author.email),'bob@example.test');

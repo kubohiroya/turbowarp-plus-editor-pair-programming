@@ -23,14 +23,18 @@ test('headless pair UI records swaps, preserves shared attribution, hands push t
             handoff:async()=>{},showCommit:oid=>{window.opened=oid;},hasCommit:async()=>true};
         window.controller=new api.PairController(host);await api.openPairPanel(document,window.controller,'ja');
     });
-    const panel=page.getByRole('dialog',{name:'アカウント・ペアプロ',exact:true});
-    await panel.getByRole('button',{name:'アカウント',exact:true}).click();
-    assert.equal(await panel.locator('.tw-pair-account img').count(),2);
+    const panel=page.getByRole('dialog',{name:'ペアプログラミング',exact:true}),people=page.getByRole('dialog',{name:'アカウント',exact:true});
+    const start=panel.getByRole('button',{name:'ペア作業を開始',exact:true});
+    assert.equal(await start.isDisabled(),true);
+    await panel.getByRole('button',{name:'アカウントの管理',exact:true}).click();
+    // The accounts are drawn once the dialog has read the open folder.
+    await people.locator('.tw-pair-account').nth(1).waitFor();
+    assert.equal(await people.locator('.tw-pair-account img').count(),2);
 
-    await panel.getByLabel('本人が確認したコミット用メール').nth(0).fill('alice@example.test');
-    await panel.getByLabel('本人が確認したコミット用メール').nth(1).fill('bob@example.test');
-    await panel.getByRole('button',{name:'ペアプロ',exact:true}).click();
-    await panel.getByRole('button',{name:'ペア作業を開始',exact:true}).click();
+    await people.getByLabel('本人が確認したコミット用メール').nth(0).fill('alice@example.test');
+    await people.getByLabel('本人が確認したコミット用メール').nth(1).fill('bob@example.test');
+    await people.getByRole('button',{name:'閉じる',exact:true}).click();
+    await start.click();
     await page.waitForFunction(()=>window.controller.session?.events.length===1);
     await page.evaluate(()=>{window.time+=40000;});
     await panel.getByRole('button',{name:'役割を交代',exact:true}).click();
