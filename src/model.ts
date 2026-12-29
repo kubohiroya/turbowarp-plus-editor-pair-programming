@@ -27,7 +27,7 @@ export interface PairSession {
 }
 export interface Roles {driver: string; navigator: string; paused: boolean; ended: boolean; representative: string | null}
 export class PairError extends Error {
-    constructor(readonly code: 'invalid' | 'identity' | 'conflict' | 'busy' | 'ended' | 'representative' | 'changed' | 'unavailable' | 'cancelled') {
+    constructor(readonly code: 'invalid' | 'identity' | 'conflict' | 'busy' | 'otherTab' | 'ended' | 'representative' | 'changed' | 'unavailable' | 'cancelled') {
         super(code); this.name = 'PairError';
     }
 }

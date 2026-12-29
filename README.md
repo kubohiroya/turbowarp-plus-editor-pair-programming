@@ -70,6 +70,8 @@ The following can be imported from the package root. Load the styles with `@kubo
 
 For operations against GitHub, the immutable user ID confirmed by the authentication host is matched against the participant's `githubUserId`. A new participant ID is `github-user:<user ID>`, and the login name is used for display and for the snapshot in the commit record. A rename under the same ID is accepted, and replacing it with a different ID is rejected even under the same login name. The profile image is also loaded from the URL by user ID.
 
+The record of pair work is changed by one tab at a time. Without pair work under way, every tab that has the repository open connects and pushes with its own account. While pair work goes on in another tab, connecting and pushing are refused with the code `otherTab`, and work again once that tab is closed.
+
 Old timelines are loaded without being deleted. For a participant without an ID, no other person's image or authentication is linked automatically from the login name, and the initial is shown. When the person confirms the connected GitHub account and ID against a saved participant with "Verify saved participants", it is recorded in a `link-account` event. The participant ID, name, past commits and role records are kept. A verified participant cannot be reassigned to a different GitHub ID.
 
 Aggregation over multiple sessions groups the same person by confirmed ID. An unconfirmed old participant is never counted as the same person by login name alone. When an old host does not return the user ID, no sending connection for pair work is issued and re-authentication on a supporting host is suggested.

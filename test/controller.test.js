@@ -277,3 +277,31 @@ test('only an automatic pause offers to resume, and resuming or ending withdraws
     await f.controller.command('pause');f.controller.suggestResume();await f.controller.command('end');
     assert.equal(f.controller.resumeSuggested,false);
 });
+
+test('a tab without the edit right uses its own account while nobody pairs',async()=>{
+    const f=fixture();f.host.canEdit=()=>false;f.host.accounts.disconnect=async()=>{};
+    await f.controller.selectAccount('a');
+    assert.equal(f.controller.selectedAccount().id,'a');
+    assert.equal(await f.controller.runSoloPush(async get=>(await get('https://github.com/owner/repo',true)).account.id),1);
+    await f.controller.signOut('a');assert.equal(f.controller.selectedAccount(),undefined);
+    await assert.rejects(f.start(),{code:'otherTab'});
+    assert.equal(f.records.size,0);
+});
+
+test('pair work in another tab keeps the accounts there, and connecting asks before it signs in',async()=>{
+    const f=fixture();let editable=true,opened=0,begun=0;f.host.canEdit=()=>editable;
+    await f.controller.selectAccount('a');await f.start();editable=false;
+    const revision=f.controller.session.revision;
+    assert.equal(f.controller.canSelectAccount(f.host.accounts.list()[0]),false);
+    await assert.rejects(f.controller.runSoloPush(async()=>{}),{code:'otherTab'});
+    await assert.rejects(f.controller.runPush([],async()=>'a',async()=>{}),{code:'otherTab'});
+    f.host.onOpen=async()=>{opened++;};
+    f.host.accounts.begin=async()=>{begun++;return f.host.accounts.list()[0];};
+    const settings=createPairConnectionSettings({},()=>f.controller,f.host.accounts);
+    await assert.rejects(settings.connect('https://github.com/owner/repo',true),{code:'otherTab',message:'otherTab'});
+    assert.deepEqual([opened,begun,f.controller.session.revision],[1,0,revision]);
+    // The other tab is closed: reading the record again brings the edit right here.
+    f.host.onOpen=async()=>{editable=true;};
+    await settings.connect('https://github.com/owner/repo',true);
+    assert.equal(begun,1);assert.equal(f.controller.selectedAccount().id,'a');
+});

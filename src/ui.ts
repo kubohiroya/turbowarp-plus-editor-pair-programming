@@ -30,6 +30,7 @@ const en = {
     missingCommit: 'Commit unavailable in the current repository', back: 'Related work', session: 'Session',
     saved: 'Recorded on this device', method: 'Handoff method',
     interrupted: 'Restored paused; time since the last recorded event was excluded.',
+    otherTab: 'Pair work in this repository goes on in another tab. Work in that tab, or close it and try again.',
     readOnly: 'Viewing a past session or a session open in another tab.', unlinked: 'No work record is linked to this commit.',
     connections: 'Participants and GitHub connections', allowPush: 'Connect for push', canPush: 'Push connection ready',
     pushAuth: 'Connect the representative for push under Participants and GitHub connections.', disconnect: 'Sign out of this editor',
@@ -80,6 +81,7 @@ const ja: typeof en = {
     missingCommit: '現在のリポジトリにはこのコミットがありません', back: '関連する作業区間', session: '作業セッション',
     saved: 'この端末に記録', method: '引き継ぎ方法',
     interrupted: '休憩状態で復元（前回の記録以降の未観測時間を集計から除外）',
+    otherTab: 'このリポジトリのペア作業は、別のタブで続いています。そのタブで操作するか、閉じてからもう一度試してください。',
     readOnly: '過去のセッション、または別タブで開いているセッションを閲覧しています。', unlinked: 'このコミットに結びついた作業記録はありません。',
     connections: '参加者とGitHub接続', allowPush: 'プッシュ用に接続', canPush: 'プッシュ用の接続あり',
     pushAuth: '「参加者とGitHub接続」で代表者をプッシュ用に接続してください。', disconnect: 'このエディターからサインアウト',
@@ -315,7 +317,7 @@ function createPairView(document: Document, controller: PairController, locale: 
             await load();
         } catch (failure) {
             const code = (failure as {code?: string; message?: string}).code ?? (failure as Error).message;
-            if (code !== 'cancelled') error.textContent = code === 'identity' || code === 'ACCOUNT_ID_REQUIRED' ? l.identityRequired : l.failed;
+            if (code !== 'cancelled') error.textContent = code === 'identity' || code === 'ACCOUNT_ID_REQUIRED' ? l.identityRequired : code === 'otherTab' ? l.otherTab : l.failed;
         }
         render();
     };
@@ -363,7 +365,7 @@ function createPairView(document: Document, controller: PairController, locale: 
                 });
             }, controller.busy));
             section.append(button(document, controller.selectedAccount()?.id === view.id ? '✓ ' + l.inUse : l.chooseAccount,
-                () => {void run(() => controller.selectAccount(view.id));}, controller.busy || !controller.editable || !controller.canSelectAccount(view)));
+                () => {void run(() => controller.selectAccount(view.id));}, controller.busy || !controller.canSelectAccount(view)));
             if (saved) section.append(button(document, l.check, () => {
                 void run(async () => {await controller.host.accounts.refresh(view.id); controller.bindParticipant(saved, view.id);});
             }, controller.busy));
@@ -785,7 +787,7 @@ export function mountPairAccountControls(element: HTMLElement, vm: object, local
     };
     const run = async (action: () => Promise<unknown>) => {
         error = '';
-        try {await action(); close(true);} catch {error = l.failed; render();}
+        try {await action(); close(true);} catch (failure) {error = (failure as {code?: string})?.code === 'otherTab' ? l.otherTab : l.failed; render();}
     };
     const render = () => {
         const controller = controllers.get(vm), selected = controller?.selectedAccount();
@@ -801,7 +803,7 @@ export function mountPairAccountControls(element: HTMLElement, vm: object, local
         if (error) {const message = node(document, 'p', error); message.role = 'alert'; menu.append(message);}
         const connected = controller?.host.accounts.list().filter(account => account.state.status === 'connected' && account.state.account) ?? [];
         for (const account of connected) {
-            const item = add('', () => {void run(() => controller!.selectAccount(account.id));}, controller!.busy || !controller!.editable || !controller!.canSelectAccount(account));
+            const item = add('', () => {void run(() => controller!.selectAccount(account.id));}, controller!.busy || !controller!.canSelectAccount(account));
             item.append(personView(document, account.state.account!)); item.role = 'menuitemradio';
             item.setAttribute('aria-checked', String(selected?.id === account.id));
             if (selected?.id === account.id) item.append(document.createTextNode(' ✓'));

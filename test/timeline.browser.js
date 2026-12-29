@@ -108,6 +108,6 @@ test('headless pair UI records swaps, preserves shared attribution, hands push t
         let rejected;try{await second.controller.command('resume');}catch(e){rejected=e.code;}
         first.dispose();await second.restore();const after=second.controller.editable;second.dispose();return {before,after,rejected};
     });
-    assert.deepEqual(leases,{before:[true,false],after:true,rejected:'busy'});
+    assert.deepEqual(leases,{before:[true,false],after:true,rejected:'otherTab'});
     assert.deepEqual(errors,[]);
 });
