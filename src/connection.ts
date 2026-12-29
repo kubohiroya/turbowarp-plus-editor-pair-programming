@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import type {AccountConnections, PairController, ProxySession} from './controller.js';
-import {sameGitHubUser, isGitHubUserId} from './model.js';
+import {PairError, sameGitHubUser, isGitHubUserId} from './model.js';
 type Mode = 'desktop' | 'cloudflare';
 type Auth = {method: 'github-app'} | {method: 'fine-grained-pat'; remember: boolean} | {method: 'git-credential-helper'; login: string};
 interface BaseSettings {
@@ -39,6 +39,10 @@ export function createPairConnectionSettings<T extends BaseSettings>(base: T, ge
         },
         async connect(target: string, write = false, review = false, auth?: Auth) {
             if (!mode) throw new Error('GIT_UNAVAILABLE');
+            // Read the record again: the other tab may have started or ended pair work, or may be closed by now.
+            const controller = getController();
+            if (controller && !controller.editable) await controller.host.onOpen?.();
+            if (controller?.pairInOtherTab) throw new PairError('otherTab');
             const view = await accounts.begin(target, mode, write, review, auth);
             await accept(view);
         },

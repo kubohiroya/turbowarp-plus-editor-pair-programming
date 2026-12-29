@@ -65,7 +65,10 @@ export class PairController {
     private soloWasSelected = false;
     private accountIdentities = new Map<number, {name: string; email: string}>();
     constructor(readonly host: PairHost) {}
+    /** Whether this tab may change the record of pair work. Only one tab at a time may. */
     get editable() {return this.host.canEdit?.() !== false;}
+    /** Pair work goes on in another tab, which then also decides whose account is used. */
+    get pairInOtherTab() {return this.activePair && !this.editable;}
     subscribe(listener: () => void) {this.listeners.add(listener); return () => {this.listeners.delete(listener);};}
     private changed() {for (const listener of this.listeners) listener();}
     /** Tells the views that something they read beside the session changed, such as the open folder. */
@@ -87,7 +90,7 @@ export class PairController {
     }
     canSelectAccount(account: AccountView) {
         return account.state.status === 'connected' && isGitHubUserId(account.state.account?.id) &&
-            (!this.activePair || this.session!.participants.some(p => sameGitHubUser(p, account.state.account)));
+            !this.pairInOtherTab && (!this.activePair || this.session!.participants.some(p => sameGitHubUser(p, account.state.account)));
     }
     async selectAccount(id: string) {
         const account = this.host.accounts.list().find(a => a.id === id);
@@ -96,7 +99,7 @@ export class PairController {
             const person = this.session!.participants.find(p => sameGitHubUser(p, account.state.account))!;
             this.bindParticipant(person, id); await this.selectRepresentative(person.id);
         } else {
-            await this.exclusive(async () => {this.soloAccount = account.state.account!.id!; this.soloWasSelected = true; this.changed();});
+            await this.exclusive(async () => {this.soloAccount = account.state.account!.id!; this.soloWasSelected = true; this.changed();}, true);
         }
     }
     accountIdentity(account: AccountView) {
@@ -137,10 +140,12 @@ export class PairController {
                     return session;
                 });
             } finally {this.pushing = false;}
-        });
+        }, true);
     }
-    async exclusive<T>(action: () => Promise<T>): Promise<T> {
-        if (this.busy || !this.editable) throw new PairError('busy');
+    /** `solo` work changes nothing that tabs share, so it needs no edit right unless pair work goes on elsewhere. */
+    async exclusive<T>(action: () => Promise<T>, solo = false): Promise<T> {
+        if (this.busy) throw new PairError('busy');
+        if (solo ? this.pairInOtherTab : !this.editable) throw new PairError('otherTab');
         this.busy = true; this.changed();
         try {return await action();} finally {
             try {await this.clearSignedOutRepresentative();} catch {this.signOutHistoryPending = true;}
@@ -230,7 +235,8 @@ export class PairController {
             try {return this.host.accounts.disconnect(account.id);} catch (error) {return Promise.reject(error);}
         });
         this.changed();
-        const saving = !this.busy ? this.exclusive(() => this.clearSignedOutRepresentative()) : Promise.resolve();
+        // A tab without the edit right leaves the record to the tab that has it.
+        const saving = !this.busy && this.editable ? this.exclusive(() => this.clearSignedOutRepresentative()) : Promise.resolve();
         try {
             const results = await Promise.allSettled([...stopping, saving]);
             const failed = results.find(result => result.status === 'rejected');
