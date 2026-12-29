@@ -63,6 +63,8 @@ The following can be imported from the package root. Load the styles with `@kubo
 - `registerPairPanel(vm, open)`: the host registers how its panel is opened. The 👥 button, the account menu and "Related work interval" in the commit history call it. A host without it gets a dialog.
 - `mountPairProgrammingControls(element, vm, locale)`: only while pair work is going on, draws the 👥 button with the driver's name, and the "Resume" prompt after a break, into `element`. The returned function removes them.
 - `mountPairAccountControls(element, vm, locale)`: draws the avatar at the upper right and the account menu. `openPairAccounts(vm, locale)` opens "Accounts" directly.
+- `registerPairAccountItem(vm, {label, run, portrait, subscribe})`: adds one entry of the host at the top of the avatar menu. `portrait` is what the avatar shows while no account is selected. The returned function removes it.
+- `watchPairAccount(vm, listener)`: tells the `{login, id}` of the GitHub account in use, or else of the first one signed in, starting with the present one.
 - `createPairConnectionSettings(base, getController, accounts, openAccounts)`: connects the host's Git connection settings to the one account list shared by pair programming and the avatar menu.
 - `registerPairController(vm, controller)` / `pairControllerFor(vm)`: register and look up the controller for a project (VM).
 

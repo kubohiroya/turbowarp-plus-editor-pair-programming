@@ -62,3 +62,39 @@ test('header account menu shares identity, keeps roles, supports keyboard and ac
     assert.equal(await trigger.locator('img').count(),0);assert.equal(await page.locator('.tw-pair-trigger__driver').textContent(),'Alice');
     await page.evaluate(()=>{window.unregister();window.unmount();});assert.equal(await trigger.count(),0);assert.equal(await menu.count(),0);assert.deepEqual(errors,[]);
 });
+
+test('the host can add an entry and a portrait, and follows the signed-in account',async t=>{
+    const origin=await serve(t,`<!doctype html>${head}<div id="account"></div>`);
+    const browser=await chromium.launch({headless:true});t.after(()=>browser.close());const page=await browser.newPage();
+    await page.route('https://avatars.githubusercontent.com/**',route=>route.abort());
+    await page.goto(origin);
+    await page.evaluate(async()=>{
+        const api=window.api=await import('/dist/index.js'),vm=window.vm={};window.seen=[];window.runs=0;
+        window.stopWatching=api.watchPairAccount(vm,account=>window.seen.push(account??null));
+        api.mountPairAccountControls(document.querySelector('#account'),vm,'ja');
+    });
+    const trigger=page.locator('.tw-pair-account-trigger'),menu=page.getByRole('menu',{name:'アカウント',exact:true});
+    assert.equal(await trigger.isDisabled(),true);
+    await page.evaluate(()=>{
+        let letter='さ',tell;window.setLetter=value=>{letter=value;tell();};
+        window.removeItem=window.api.registerPairAccountItem(window.vm,{label:locale=>locale==='ja'?'名前とアイコン':'Name and icon',run(){window.runs++;},
+            portrait(document){const node=document.createElement('b');node.textContent=letter;return node;},subscribe(listener){tell=listener;return()=>{tell=()=>{};};}});
+    });
+    // Without any account service, the entry of the host is the only one.
+    assert.equal(await trigger.textContent(),'さ');await page.evaluate(()=>window.setLetter('そ'));assert.equal(await trigger.textContent(),'そ');
+    await trigger.click();assert.deepEqual(await menu.getByRole('menuitem').allTextContents(),['名前とアイコン']);
+    await menu.getByRole('menuitem').click();assert.equal(await page.evaluate(()=>window.runs),1);assert.equal(await menu.isVisible(),false);
+    await page.evaluate(()=>{
+        const listeners=new Set();let views=[{id:'a',write:true,state:{status:'connected',account:{id:1,login:'alice'}}},{id:'b',write:true,state:{status:'connected',account:{id:2,login:'bob'}}}];
+        window.signOut=()=>{views=[];listeners.forEach(fn=>fn());};
+        const accounts={modes:[],list:()=>views,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn);},async dispose(){}};
+        window.controller=new window.api.PairController({accounts,store:{},workspace:async()=>null,handoff:async()=>{},showCommit(){}});
+        window.api.registerPairController(window.vm,window.controller);
+    });
+    await page.evaluate(()=>window.controller.selectAccount('b'));
+    assert.equal(await trigger.locator('.tw-pair-avatar').count(),1);
+    await trigger.click();assert.deepEqual((await menu.getByRole('menuitem').allTextContents()).slice(0,2),['名前とアイコン','GitHubアカウントを追加']);await page.keyboard.press('Escape');
+    await page.evaluate(()=>window.signOut());
+    assert.deepEqual(await page.evaluate(()=>window.seen),[null,{login:'alice',id:1},{login:'bob',id:2},null]);
+    await page.evaluate(()=>{window.stopWatching();window.removeItem();});assert.equal(await trigger.textContent(),'👤');
+});
