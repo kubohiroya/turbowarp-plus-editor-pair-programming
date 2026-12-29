@@ -771,6 +771,39 @@ export function openPairAccounts(vm: object, locale = 'en') {
     if (controller) void openPairPanel(controllerDocument.get(vm) ?? globalThis.document, controller, locale, undefined, true);
 }
 const controllerDocument = new WeakMap<object, Document>();
+/** An entry of the host in the avatar menu, such as the name and icon a person shows to others. */
+export interface PairAccountItem {
+    label(locale: string): string;
+    run(): void;
+    /** What the avatar shows while no account is selected; without it, a general figure. */
+    portrait?(document: Document): HTMLElement | undefined;
+    /** Tells when `portrait` has changed. */
+    subscribe?(listener: () => void): () => void;
+}
+const accountItems = new WeakMap<object, PairAccountItem>();
+export function registerPairAccountItem(vm: object, item: PairAccountItem) {
+    const changed = () => registrations.get(vm)?.forEach(listener => listener());
+    accountItems.set(vm, item); changed();
+    return () => {if (accountItems.get(vm) === item) {accountItems.delete(vm); changed();}};
+}
+/** Follows the GitHub account in use, or else the first one signed in, starting with the present one. */
+export function watchPairAccount(vm: object, listener: (account: {login: string; id: number} | undefined) => void) {
+    let stop: (() => void) | undefined, stopAccounts: (() => void) | undefined, last: string | undefined;
+    const update = () => {
+        const controller = controllers.get(vm);
+        const signedIn = controller?.host.accounts.list().find(a => a.state.status === 'connected' && isGitHubUserId(a.state.account?.id));
+        const account = (controller?.selectedAccount() ?? signedIn)?.state.account;
+        const next = account && isGitHubUserId(account.id) ? {login: account.login, id: account.id} : undefined;
+        const key = JSON.stringify(next) ?? '';
+        if (key !== last) {last = key; listener(next);}
+    };
+    const bind = () => {
+        stop?.(); stopAccounts?.(); const controller = controllers.get(vm);
+        stop = controller?.subscribe(update); stopAccounts = controller?.host.accounts.subscribe?.(update); update();
+    };
+    const release = onRegistration(vm, bind); bind();
+    return () => {stop?.(); stopAccounts?.(); release();};
+}
 export function mountPairAccountControls(element: HTMLElement, vm: object, locale = 'en') {
     const document = element.ownerDocument, l = labelsFor(locale);
     controllerDocument.set(vm, document); element.classList.add('tw-pair-account-slot');
@@ -779,7 +812,7 @@ export function mountPairAccountControls(element: HTMLElement, vm: object, local
     const menu = node(document, 'div'); menu.className = 'tw-pair-account-menu'; menu.role = 'menu'; menu.hidden = true;
     menu.setAttribute('aria-label', l.accountMenu);
     element.append(trigger); document.body.append(menu);
-    let stop: (() => void) | undefined, stopAccounts: (() => void) | undefined, error = '', opening = false;
+    let stop: (() => void) | undefined, stopAccounts: (() => void) | undefined, stopItem: (() => void) | undefined, error = '', opening = false;
     const close = (focus = false) => {menu.hidden = true; trigger.setAttribute('aria-expanded', 'false'); if (focus) trigger.focus();};
     const show = (accounts: boolean, add = false) => {
         const controller = controllers.get(vm); close();
@@ -791,14 +824,19 @@ export function mountPairAccountControls(element: HTMLElement, vm: object, local
     };
     const render = () => {
         const controller = controllers.get(vm), selected = controller?.selectedAccount();
-        trigger.disabled = !controller;
-        trigger.replaceChildren(selected?.state.account ? avatar(document, selected.state.account.login, selected.state.account.id) : node(document, 'span', '👤'));
+        const item = accountItems.get(vm);
+        trigger.disabled = !controller && !item;
+        trigger.replaceChildren(selected?.state.account ? avatar(document, selected.state.account.login, selected.state.account.id) :
+            item?.portrait?.(document) ?? node(document, 'span', '👤'));
         trigger.title = `${l.accountMenu} — ${selected?.state.account ? l.inUse + ': @' + selected.state.account.login : l.noAccount}`;
         trigger.setAttribute('aria-label', trigger.title);
         menu.replaceChildren();
         const add = (label: string, action: () => void, disabled = false) => {
             const item = button(document, label, action, disabled); item.role = 'menuitem'; menu.append(item); return item;
         };
+        if (item) add(item.label(locale), () => {close(true); item.run();});
+        if (!controller) return;
+        if (item) menu.append(divider(document));
         menu.append(node(document, 'strong', l.commitAccount));
         if (error) {const message = node(document, 'p', error); message.role = 'alert'; menu.append(message);}
         const connected = controller?.host.accounts.list().filter(account => account.state.status === 'connected' && account.state.account) ?? [];
@@ -824,7 +862,7 @@ export function mountPairAccountControls(element: HTMLElement, vm: object, local
     const open = async () => {
         if (opening) return; opening = true;
         try {await controllers.get(vm)?.host.onOpen?.();} catch {error = l.unavailable;} finally {opening = false;}
-        if (!trigger.isConnected || !controllers.has(vm)) return;
+        if (!trigger.isConnected || !controllers.has(vm) && !accountItems.has(vm)) return;
         render(); const rect = trigger.getBoundingClientRect();
         menu.style.top = `${rect.bottom + 4}px`;
         menu.style.right = `${Math.max(8, document.documentElement.clientWidth - rect.right)}px`;
@@ -845,12 +883,13 @@ export function mountPairAccountControls(element: HTMLElement, vm: object, local
     const resize = () => close();
     document.addEventListener('pointerdown', outside); document.defaultView?.addEventListener('resize', resize);
     const bind = () => {
-        stop?.(); stopAccounts?.(); const controller = controllers.get(vm);
-        stop = controller?.subscribe(render); stopAccounts = controller?.host.accounts.subscribe?.(render); close(); render();
+        stop?.(); stopAccounts?.(); stopItem?.(); const controller = controllers.get(vm);
+        stop = controller?.subscribe(render); stopAccounts = controller?.host.accounts.subscribe?.(render);
+        stopItem = accountItems.get(vm)?.subscribe?.(render); close(); render();
     };
     const release = onRegistration(vm, bind); bind();
     return () => {
-        stop?.(); stopAccounts?.(); release(); menu.remove(); trigger.remove(); element.classList.remove('tw-pair-account-slot');
+        stop?.(); stopAccounts?.(); stopItem?.(); release(); menu.remove(); trigger.remove(); element.classList.remove('tw-pair-account-slot');
         document.removeEventListener('pointerdown', outside); document.defaultView?.removeEventListener('resize', resize);
         if (controllerDocument.get(vm) === document) controllerDocument.delete(vm);
     };

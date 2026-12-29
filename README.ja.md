@@ -63,6 +63,8 @@ Desktopのペア用認証はメモリ内だけで保持し、既存の単独ア�
 - `registerPairPanel(vm, open)`: ホストがパネルの開き方を登録します。👥ボタン、アカウントのメニュー、コミット履歴の「関連する作業区間」がこれを呼びます。登録がないホストではダイアログで開きます。
 - `mountPairProgrammingControls(element, vm, locale)`: ペア作業の間だけ、👥ボタンとドライバー名、休憩後の「再開」を `element` に描きます。戻り値の関数で取り外します。
 - `mountPairAccountControls(element, vm, locale)`: 右上のアバターとアカウントのメニューを描きます。`openPairAccounts(vm, locale)` で「アカウント」を直接開けます。
+- `registerPairAccountItem(vm, {label, run, portrait, subscribe})`: アバターのメニューの先頭に、ホストの項目を1つ加えます。`portrait` を渡すと、アカウントが未選択の間のアバターに使います。戻り値の関数で外します。
+- `watchPairAccount(vm, listener)`: 使用中の GitHub アカウント（なければ、最初にログインしたもの）の `{login, id}` を、今の値から順に知らせます。
 - `createPairConnectionSettings(base, getController, accounts, openAccounts)`: ホストの Git 接続設定を、ペアプロとアバターメニューが共有する1つのアカウント一覧につなぎます。
 - `registerPairController(vm, controller)` / `pairControllerFor(vm)`: 作品（VM）に対するコントローラーの登録と取得です。
 
