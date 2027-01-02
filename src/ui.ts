@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import {composeCommit, roleTotals, roles, sameGitHubUser, isGitHubUserId, suggestRepresentative, suggestFromTotals, type PushWork, type HandoffMethod, type PairSession,
     type Participant, type WorkRange} from './model.js';
+import {requestAccount} from './account-request.js';
 import {PairController, type AccountView, type CommitChoice} from './controller.js';
 import {createPlusDialog, type PlusDialogSize} from '@kubohiroya/turbowarp-plus-editor-windows';
 
@@ -361,7 +362,7 @@ function createPairView(document: Document, controller: PairController, locale: 
                 void run(async () => {
                     const workspace = await controller.host.workspace();
                     if (!workspace?.remote) throw new Error('remote');
-                    await controller.host.accounts.begin(workspace.remote, view.mode ?? undefined, true);
+                    await requestAccount(controller.host.accounts, workspace.remote, {mode: view.mode ?? undefined, write: true});
                 });
             }, controller.busy));
             section.append(button(document, controller.selectedAccount()?.id === view.id ? '✓ ' + l.inUse : l.chooseAccount,
@@ -471,12 +472,12 @@ function createPairView(document: Document, controller: PairController, locale: 
         addButton = button(document, l.add, () => {void run(async () => {
             const auth = authMethod === 'fine-grained-pat' ? {method: authMethod, remember} as const :
                 authMethod === 'git-credential-helper' ? {method: authMethod, login: credentialLogin} as const : {method: 'github-app'} as const;
-            const view = await controller.host.accounts.begin(remote, mode, write, review, auth, false, issues);
+            const view = await requestAccount(controller.host.accounts, remote, {mode, write, review, auth, issues});
             if (view.state.status === 'connected' && !controller.activePair && !controller.selectedAccount()) await controller.selectAccount(view.id);
         });}, controller.busy || !controller.host.accounts.modes.length || !authMethod);
         connections.append(addButton);
         if (mode === 'desktop' && controller.host.accounts.canRestoreDesktop) connections.append(button(document, l.restoreDesktop,
-            () => {void run(async () => {const view = await controller.host.accounts.restoreDesktop!(remote, write, review, issues);
+            () => {void run(async () => {const view = await requestAccount(controller.host.accounts, remote, {restore: true, write, review, issues});
                 if (!controller.activePair && !controller.selectedAccount()) await controller.selectAccount(view.id);});}, controller.busy));
         if (!controller.host.accounts.modes.length) connections.append(node(document, 'p', l.missingAuth));
         const browserSignOut = node(document, 'a', l.browserSignOut);

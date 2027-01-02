@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
-import type {AccountConnections, PairController, ProxySession} from './controller.js';
+import type {AccountConnections, AccountView, PairController, ProxySession} from './controller.js';
 import {PairError, sameGitHubUser, isGitHubUserId} from './model.js';
-type Mode = 'desktop' | 'cloudflare';
-type Auth = {method: 'github-app'} | {method: 'fine-grained-pat'; remember: boolean} | {method: 'git-credential-helper'; login: string};
+import {requestAccount, type Mode, type Auth} from './account-request.js';
 interface BaseSettings {
-    getView(): {mode: Mode | null; state: {status: string; account?: {login: string; id?: number}};
-        write?: boolean; review?: boolean; issues?: boolean; proxyOrigin?: string};
+    getView(): Pick<AccountView, 'state' | 'write' | 'review' | 'issues' | 'proxyOrigin'> & {mode: Mode | null};
     getSession(target?: string, write?: boolean, review?: boolean, issues?: boolean): Promise<ProxySession | null>;
     disconnect(): Promise<void>;
 }
@@ -28,8 +26,7 @@ export function createPairConnectionSettings<T extends BaseSettings>(base: T, ge
         modes: accounts.modes,
         canRestoreDesktop: accounts.canRestoreDesktop ?? false,
         async restoreDesktop(target: string, write = false, review = false, issues = false) {
-            if (!accounts.restoreDesktop) throw new Error('GIT_UNAVAILABLE');
-            await accept(await accounts.restoreDesktop(target, write, review, issues));
+            await accept(await requestAccount(accounts, target, {restore: true, write, review, issues}));
         },
         get openAccountSettings() {return getController() ? openAccounts : undefined;},
         getDesktopAuthMethods: accounts.getDesktopAuthMethods ?? (async () => ['github-app']),
@@ -43,7 +40,7 @@ export function createPairConnectionSettings<T extends BaseSettings>(base: T, ge
             const controller = getController();
             if (controller && !controller.editable) await controller.host.onOpen?.();
             if (controller?.pairInOtherTab) throw new PairError('otherTab');
-            const view = await accounts.begin(target, mode, write, review, auth, false, issues);
+            const view = await requestAccount(accounts, target, {mode, write, review, auth, issues});
             await accept(view);
         },
         async refresh() {
