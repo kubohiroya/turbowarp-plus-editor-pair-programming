@@ -3,28 +3,31 @@ import {appendEvent, composeCommit, createSession, nextWorkStart, PairError, rol
     summarizePushWork, sameGitHubUser, isGitHubUserId, type PushWork,
     type EventInput, type GitPoint, type HandoffMethod, type PairSession, type Participant, type PreferredRole,
     type WorkRange} from './model.js';
+import type {Access, AccountRequest, Auth, Mode} from './account-request.js';
 import type {SessionStore} from './store.js';
 
 export interface Workspace {id: string; root: FileSystemDirectoryHandle; point: GitPoint; remote: string | null}
-export interface ProxySession {connection: {mode: 'desktop' | 'cloudflare'; proxyOrigin: string};
-    account: {login: string; id?: number}; bearer: string; expiresAt: number}
+interface Identity {login: string; id?: number}
+export interface ProxySession {connection: {mode: Mode; proxyOrigin: string};
+    account: Identity; bearer: string; expiresAt: number}
 export type GetSession = (remote: string, write: boolean, review?: boolean, issues?: boolean) => Promise<ProxySession | null>;
-export interface AccountView {
-    id: string; state: {status: string; account?: {login: string; id?: number}};
-    mode?: 'desktop' | 'cloudflare' | null; proxyOrigin?: string; write?: boolean; review?: boolean; issues?: boolean;
+export interface AccountView extends Access {
+    id: string; state: {status: string; account?: Identity};
+    mode?: Mode | null; proxyOrigin?: string;
     authorization?: {url: string; userCode?: string};
     signOut?: {local: 'stopped'; session: 'pending' | 'revoked';
         github: 'unconfirmed' | 'pending' | 'token-revoked' | 'authorization-revoked';
-        account?: {login: string; id?: number}; retryable?: boolean; recorded?: boolean; at?: number};
+        account?: Identity; retryable?: boolean; recorded?: boolean; at?: number};
 }
 export interface AccountConnections {
-    modes: readonly ('desktop' | 'cloudflare')[];
-    begin(remote: string, mode?: 'desktop' | 'cloudflare', write?: boolean, review?: boolean,
-        auth?: {method: 'github-app'} | {method: 'fine-grained-pat'; remember: boolean} | {method: 'git-credential-helper'; login: string},
+    modes: readonly Mode[];
+    beginWithAccess?(remote: string, request: AccountRequest): Promise<AccountView>;
+    begin(remote: string, mode?: Mode, write?: boolean, review?: boolean,
+        auth?: Auth,
         restore?: boolean, issues?: boolean): Promise<AccountView>;
     canRestoreDesktop?: boolean;
     restoreDesktop?(remote: string, write?: boolean, review?: boolean, issues?: boolean): Promise<AccountView>;
-    getDesktopAuthMethods?(remote?: string): Promise<readonly ('github-app' | 'fine-grained-pat' | 'git-credential-helper')[]>;
+    getDesktopAuthMethods?(remote?: string): Promise<readonly Auth['method'][]>;
     refresh(id: string): Promise<AccountView>;
     list(): AccountView[];
     bind(id: string): GetSession;
