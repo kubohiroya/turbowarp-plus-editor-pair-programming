@@ -8,7 +8,7 @@ const en = {
     accountTitle: 'Accounts', accountMenu: 'Accounts', chooseAccount: 'Use this account',
     accountHelp: 'The selected account creates future commits and pushes. During a pair session, it is the representative. Changing it keeps roles and existing commits unchanged.',
     pairTab: 'Pair programming', commitAccount: 'Account for commits', inUse: 'In use', noAccount: 'Choose an account', manageAccounts: 'Manage accounts', mode: 'Connection mode', remote: 'GitHub repository URL',
-    reviewPermission: 'Allow pull request reviews', authMethod: 'Authentication method', remember: 'Save this token on this device',
+    reviewPermission: 'Allow pull request reviews', issuesPermission: 'Allow keeping chats in Issues', authMethod: 'Authentication method', remember: 'Save this token on this device',
     login: 'GitHub account name', pairMemberOnly: 'Choose a participant of the current pair session.',
     restoreDesktop: 'Restore saved Desktop connection',
     authApp: 'GitHub App', authPat: 'Personal access token', authHelper: 'Saved Git credentials', addHeading: 'Connect another account',
@@ -59,7 +59,7 @@ const ja: typeof en = {
     accountTitle: 'アカウント', accountMenu: 'アカウント', chooseAccount: 'このアカウントを使う',
     accountHelp: '選んだアカウントで今後のコミットとプッシュを行います。ペア作業中は、このアカウントが代表者になります。切り替えても役割と既存コミットは変わりません。',
     pairTab: 'ペアプロ', commitAccount: 'コミットに使うアカウント', inUse: '使用中', noAccount: 'アカウントを選択', manageAccounts: 'アカウントの管理', mode: '接続方式', remote: 'GitHubリポジトリURL',
-    reviewPermission: 'プルリクエストのレビューを許可する', authMethod: '認証方式', remember: 'このトークンを端末に保存する',
+    reviewPermission: 'プルリクエストのレビューを許可する', issuesPermission: 'チャットをIssueに残すことを許可する', authMethod: '認証方式', remember: 'このトークンを端末に保存する',
     login: 'GitHubアカウント名', pairMemberOnly: '現在のペア作業の参加者から選択してください。',
     restoreDesktop: '保存済みDesktop接続を復元',
     authApp: 'GitHub App', authPat: '個人アクセストークン', authHelper: '保存済みGit認証情報', addHeading: '別のアカウントを接続',
@@ -293,7 +293,7 @@ function createPairView(document: Document, controller: PairController, locale: 
     const here = () => element.ownerDocument;
     let tab: 'pair' | 'timeline' = 'pair';
     let remote = '', mode = controller.host.accounts.modes[0], authMethod = 'github-app', remember = false, credentialLogin = '';
-    let write = false, review = false, methods: readonly string[] = ['github-app'];
+    let write = false, review = false, issues = false, methods: readonly string[] = ['github-app'];
     let addButton: HTMLButtonElement | undefined;
     let loaded = false, available = false, loading = 0, disposed = false, composing = false, stale = false;
     const nav = node(document, 'nav'); nav.setAttribute('aria-label', l.title);
@@ -466,16 +466,17 @@ function createPairView(document: Document, controller: PairController, locale: 
             const login = node(document, 'input'); login.value = credentialLogin; login.oninput = () => {credentialLogin = login.value;};
             connections.append(field(document, l.login, login));
         }
-        connections.append(check(l.allowPush, write, value => {write = value;}), check(l.reviewPermission, review, value => {review = value;}));
+        connections.append(check(l.allowPush, write, value => {write = value;}), check(l.reviewPermission, review, value => {review = value;}),
+            check(l.issuesPermission, issues, value => {issues = value;}));
         addButton = button(document, l.add, () => {void run(async () => {
             const auth = authMethod === 'fine-grained-pat' ? {method: authMethod, remember} as const :
                 authMethod === 'git-credential-helper' ? {method: authMethod, login: credentialLogin} as const : {method: 'github-app'} as const;
-            const view = await controller.host.accounts.begin(remote, mode, write, review, auth);
+            const view = await controller.host.accounts.begin(remote, mode, write, review, auth, false, issues);
             if (view.state.status === 'connected' && !controller.activePair && !controller.selectedAccount()) await controller.selectAccount(view.id);
         });}, controller.busy || !controller.host.accounts.modes.length || !authMethod);
         connections.append(addButton);
         if (mode === 'desktop' && controller.host.accounts.canRestoreDesktop) connections.append(button(document, l.restoreDesktop,
-            () => {void run(async () => {const view = await controller.host.accounts.restoreDesktop!(remote, write, review);
+            () => {void run(async () => {const view = await controller.host.accounts.restoreDesktop!(remote, write, review, issues);
                 if (!controller.activePair && !controller.selectedAccount()) await controller.selectAccount(view.id);});}, controller.busy));
         if (!controller.host.accounts.modes.length) connections.append(node(document, 'p', l.missingAuth));
         const browserSignOut = node(document, 'a', l.browserSignOut);

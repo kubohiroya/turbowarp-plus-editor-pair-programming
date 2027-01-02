@@ -8,10 +8,10 @@ import type {SessionStore} from './store.js';
 export interface Workspace {id: string; root: FileSystemDirectoryHandle; point: GitPoint; remote: string | null}
 export interface ProxySession {connection: {mode: 'desktop' | 'cloudflare'; proxyOrigin: string};
     account: {login: string; id?: number}; bearer: string; expiresAt: number}
-export type GetSession = (remote: string, write: boolean, review?: boolean) => Promise<ProxySession | null>;
+export type GetSession = (remote: string, write: boolean, review?: boolean, issues?: boolean) => Promise<ProxySession | null>;
 export interface AccountView {
     id: string; state: {status: string; account?: {login: string; id?: number}};
-    mode?: 'desktop' | 'cloudflare' | null; proxyOrigin?: string; write?: boolean; review?: boolean;
+    mode?: 'desktop' | 'cloudflare' | null; proxyOrigin?: string; write?: boolean; review?: boolean; issues?: boolean;
     authorization?: {url: string; userCode?: string};
     signOut?: {local: 'stopped'; session: 'pending' | 'revoked';
         github: 'unconfirmed' | 'pending' | 'token-revoked' | 'authorization-revoked';
@@ -20,9 +20,10 @@ export interface AccountView {
 export interface AccountConnections {
     modes: readonly ('desktop' | 'cloudflare')[];
     begin(remote: string, mode?: 'desktop' | 'cloudflare', write?: boolean, review?: boolean,
-        auth?: {method: 'github-app'} | {method: 'fine-grained-pat'; remember: boolean} | {method: 'git-credential-helper'; login: string}): Promise<AccountView>;
+        auth?: {method: 'github-app'} | {method: 'fine-grained-pat'; remember: boolean} | {method: 'git-credential-helper'; login: string},
+        restore?: boolean, issues?: boolean): Promise<AccountView>;
     canRestoreDesktop?: boolean;
-    restoreDesktop?(remote: string, write?: boolean, review?: boolean): Promise<AccountView>;
+    restoreDesktop?(remote: string, write?: boolean, review?: boolean, issues?: boolean): Promise<AccountView>;
     getDesktopAuthMethods?(remote?: string): Promise<readonly ('github-app' | 'fine-grained-pat' | 'git-credential-helper')[]>;
     refresh(id: string): Promise<AccountView>;
     list(): AccountView[];
