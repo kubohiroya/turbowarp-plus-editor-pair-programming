@@ -14,7 +14,7 @@ test('header account menu shares identity, keeps roles, supports keyboard and ac
         const people=window.people=[{id:'a',githubUserId:1,login:'alice',name:'Alice',email:'a@example.test'},{id:'b',githubUserId:2,login:'bob',name:'Bob',email:'b@example.test'}];
         let views=people.map(p=>({id:p.id,write:true,mode:'desktop',state:{status:'connected',account:{id:p.githubUserId,login:p.login}}}));const listeners=new Set();
         const accounts={modes:['desktop'],list:()=>views,subscribe(listener){listeners.add(listener);return()=>listeners.delete(listener);},
-            async begin(remote,mode,write,review){window.added={remote,mode,write,review};const view={id:'new',mode,write,review,state:{status:'connecting'},authorization:{url:'https://github.com/login/device',userCode:'ABCD-EFGH'}};views.push(view);listeners.forEach(fn=>fn());return view;},
+            async begin(remote,mode,write,review,auth,restore,issues){window.added={remote,mode,write,review,issues};const view={id:'new',mode,write,review,issues,state:{status:'connecting'},authorization:{url:'https://github.com/login/device',userCode:'ABCD-EFGH'}};views.push(view);listeners.forEach(fn=>fn());return view;},
             async refresh(id){const view=views.find(v=>v.id===id);view.state={status:'connected',account:{id:3,login:'carol'}};listeners.forEach(fn=>fn());return view;},
             async disconnect(id){views=views.filter(a=>a.id!==id);listeners.forEach(fn=>fn());},async dispose(){},bind:id=>async()=>({account:views.find(a=>a.id===id).state.account})};
         const controller=window.controller=new api.PairController({accounts,store,workspace:async()=>({id,root,point:{branch:'main',head:null},remote:'https://github.com/owner/repo'}),handoff:async()=>{},showCommit(){}});
@@ -48,9 +48,10 @@ test('header account menu shares identity, keeps roles, supports keyboard and ac
     assert.equal(await page.locator('.tw-pair-trigger__driver').textContent(),'Alice');
     await trigger.click();await menu.getByRole('menuitem',{name:'GitHubアカウントを追加',exact:true}).click();
     assert.equal(await panel.getByLabel('GitHubリポジトリURL',{exact:true}).inputValue(),'https://github.com/owner/repo');
+    await panel.getByLabel('チャットをIssueに残すことを許可する',{exact:true}).check();
     await panel.getByRole('button',{name:'GitHubアカウントを追加',exact:true}).click();
     await panel.getByText('ABCD-EFGH',{exact:true}).waitFor();
-    assert.deepEqual(await page.evaluate(()=>window.added),{remote:'https://github.com/owner/repo',mode:'desktop',write:false,review:false});
+    assert.deepEqual(await page.evaluate(()=>window.added),{remote:'https://github.com/owner/repo',mode:'desktop',write:false,review:false,issues:true});
     await panel.locator('.tw-pair-account').filter({hasText:'ABCD-EFGH'}).getByRole('button',{name:'認証完了を確認',exact:true}).click();
     await panel.getByText('@carol',{exact:true}).waitFor();
     await panel.getByRole('button',{name:'閉じる',exact:true}).click();
